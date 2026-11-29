@@ -22,8 +22,7 @@ public class AgreeScreen extends AppFrame.Screen {
     private boolean resolving, charging, flying;
     private long chargeStart, flightStart;
     private double shotSeconds;
-    private JLabel powerText;
-    private JProgressBar power;
+    private JLabel golfHint;
     private GolfCanvas golf;
 
     public AgreeScreen(AppFrame app) {
@@ -56,7 +55,9 @@ public class AgreeScreen extends AppFrame.Screen {
     private JLabel label(String text, int y, float size) {
         JLabel l = UI.title(text, size);
         l.setHorizontalAlignment(SwingConstants.CENTER);
-        l.setBounds(0, y, 360, 30);
+        // 큰 결과 글씨도 실제 폰트 높이만큼 공간을 확보한다.
+        int height = Math.max(30, l.getFontMetrics(l.getFont()).getHeight() + 12);
+        l.setBounds(0, y, 360, height);
         content.add(l);
         return l;
     }
@@ -102,8 +103,8 @@ public class AgreeScreen extends AppFrame.Screen {
         scroll.setBounds(0, 43, 360, 333);
         content.add(scroll);
         label("이용약관에 동의하시겠습니까?", 389, 15f);
-        button("동의하지 않음", GREEN, 0, 434, 174, () -> result(false));
-        button("동의함", RED, 186, 434, 174, () -> result(true));
+        button("동의함", RED, 0, 434, 174, () -> result(true));
+        button("동의하지 않음", GREEN, 186, 434, 174, () -> result(false));
     }
 
     private boolean isAgree(int reel) { return positions[reel] < agreeCounts[reel]; }
@@ -161,11 +162,7 @@ public class AgreeScreen extends AppFrame.Screen {
         golf = new GolfCanvas();
         golf.setBounds(0, 84, 360, 210);
         content.add(golf);
-        powerText = label("0.0초", 306, 22f);
-        power = new JProgressBar(0, 800);
-        power.setForeground(UI.LAVENDER);
-        power.setBounds(20, 349, 320, 15);
-        content.add(power);
+        golfHint = label("타이밍은 감으로 맞춰 보세요", 326, 15f);
         JButton hold = UI.pill("동의하기 · 길게 누르기", UI.LAVENDER, Color.WHITE);
         hold.setBounds(20, 401, 320, 56);
         hold.setToolTipText("마우스 또는 스페이스바로 누르고 있다가 놓으세요");
@@ -179,6 +176,7 @@ public class AgreeScreen extends AppFrame.Screen {
                     chargeStart = System.nanoTime();
                     clock.setDelay(16);
                     clock.start();
+                    golfHint.setText("힘을 모으는 중… 놓으면 발사!");
                 }
             } else if (charging) {
                 charging = false;
@@ -186,7 +184,7 @@ public class AgreeScreen extends AppFrame.Screen {
                 flying = true;
                 flightStart = System.nanoTime();
                 hold.setEnabled(false);
-                powerText.setText(String.format(java.util.Locale.ROOT, "%.2f초", shotSeconds));
+                golfHint.setText("공이 날아갑니다!");
             }
         });
         hold.addFocusListener(new FocusAdapter() {
@@ -194,8 +192,7 @@ public class AgreeScreen extends AppFrame.Screen {
                 if (charging) {
                     charging = false;
                     clock.stop();
-                    power.setValue(0);
-                    powerText.setText("다시 눌러 주세요");
+                    golfHint.setText("다시 눌러 주세요");
                     hold.getModel().setPressed(false);
                 }
             }
@@ -209,12 +206,6 @@ public class AgreeScreen extends AppFrame.Screen {
                 updateReel(i);
             }
         } else if (stage == 3) {
-            if (charging) {
-                double seconds = heldSeconds();
-                powerText.setText(String.format(java.util.Locale.ROOT, "%.1f초", seconds));
-                powerText.setForeground(golfSuccess(seconds) ? GREEN : UI.TEXT);
-                power.setValue((int) Math.min(800, seconds * 100));
-            }
             golf.repaint();
             if (flying && (System.nanoTime() - flightStart) >= 1_200_000_000L) {
                 flying = false;
@@ -268,7 +259,7 @@ public class AgreeScreen extends AppFrame.Screen {
             int x = (int) (65 + (target - 65) * t);
             int y = (int) (151 - Math.sin(Math.PI * t) * 85);
             g2.setColor(new Color(0x827486));
-            double swing = flying ? Math.min(1, t * 5) : charging ? Math.min(1, heldSeconds() / 6) * -0.6 : 0;
+            double swing = flying ? Math.min(1, t * 5) : charging ? -0.6 : 0;
             g2.rotate(swing, 35, 90);
             g2.setStroke(new BasicStroke(5, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
             g2.drawLine(35, 90, 45, 147);
