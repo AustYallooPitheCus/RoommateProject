@@ -10,6 +10,7 @@ public class AgreeScreen extends AppFrame.Screen {
     private static final Color GREEN = new Color(0x16734D), RED = new Color(0xB73549);
     private final JPanel content = new JPanel(null);
     private final JLabel stepText = UI.title("", 17f);
+    private final JButton skip = UI.soft("다음 게임 (테스트)");
     private final Random random = new Random();
     private final Timer clock;
     private Timer transition;
@@ -28,10 +29,20 @@ public class AgreeScreen extends AppFrame.Screen {
     public AgreeScreen(AppFrame app) {
         super("game");
         header("동의하기 게임", "혼자 도전 / 실패하면 처음부터", () -> { if (app != null) app.goBack(); });
-        stepText.setBounds(24, 91, 352, 28);
+        JButton restart = UI.soft("처음부터");
+        restart.setFont(UI.font(Font.PLAIN, 11f));
+        restart.setBounds(152, 78, 88, 28);
+        restart.addActionListener(e -> reset());
+        add(restart);
+        skip.setFont(UI.font(Font.PLAIN, 11f));
+        skip.setBounds(248, 78, 132, 28);
+        skip.setToolTipText("테스트용: 현재 단계를 건너뜁니다");
+        skip.addActionListener(e -> skipStage());
+        add(skip);
+        stepText.setBounds(24, 110, 352, 28);
         add(stepText);
         content.setOpaque(false);
-        content.setBounds(20, 132, 360, 500);
+        content.setBounds(20, 147, 360, 500);
         add(content);
         clock = new Timer(100, e -> tick());
         reset();
@@ -70,9 +81,23 @@ public class AgreeScreen extends AppFrame.Screen {
         return b;
     }
 
+    private void skipStage() {
+        cancelTimers();
+        charging = flying = false;
+        resolving = false;
+        if (stage < 3) {
+            stage++;
+            showStage();
+        } else {
+            result(true);
+        }
+    }
+
     private void showStage() {
         content.removeAll();
-        resolving = false;
+        resolving = charging = flying = false;
+        skip.setText(stage < 3 ? "다음 게임 (테스트)" : "완료 (테스트)");
+        skip.setEnabled(true);
         stepText.setText(stage == 1 ? "01 / 색깔에 속지 마세요" : stage == 2 ? "02 / 동의하기 슬롯" : "03 / 동의하기 골프");
         if (stage == 1) terms();
         else if (stage == 2) slots();
@@ -224,6 +249,7 @@ public class AgreeScreen extends AppFrame.Screen {
         verdict.setForeground(success ? GREEN : RED);
         label(success ? (stage == 3 ? "모든 약관에 동의했어요!" : "다음 약관으로 넘어갑니다") : "처음부터 다시 도전해요", 222, 17f);
         if (success && stage == 3) {
+            skip.setEnabled(false);
             button("다시 하기", UI.LAVENDER, 70, 302, 220, this::reset);
         } else {
             transition = new Timer(1200, e -> {
