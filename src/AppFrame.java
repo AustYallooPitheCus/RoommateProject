@@ -126,6 +126,7 @@ public class AppFrame extends JFrame {
     final Screens.Games games;
     final YutScreen yut;
     final HalliScreen halli;
+    final AgreeScreen agree;
 
     // ===== 네트워크 =====
     private Socket socket;
@@ -169,6 +170,7 @@ public class AppFrame extends JFrame {
         games = add(new Screens.Games(this), "game");
         yut = add(new YutScreen(this), "yut");
         halli = add(new HalliScreen(this), "halli");
+        agree = add(new AgreeScreen(this), "agree");
 
         // 윷놀이 초대 알림 (어느 화면에 있든 위쪽에 뜸)
         inviteBar.setBounds(12, 10, W - 24, 62);
@@ -346,6 +348,7 @@ public class AppFrame extends JFrame {
         room.leave(); // 소켓은 이미 닫혀서 보내는 건 없고 화면 상태만 정리 (서버는 연결이 끊기면 알아서 방에서 뺌)
         yut.reset();
         halli.reset();
+        agree.reset();
         inviteBar.setVisible(false);
         back.clear();
         myNick = null;
