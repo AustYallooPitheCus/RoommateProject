@@ -74,12 +74,20 @@ public class MemberHandler implements CommandHandler {
 
     // ===================== 목록 =====================
 
-    // 목록 한 칸: 닉네임:프로필(비공개 항목은 -1, 학번 없음):궁합%:찜했는지
+    // 목록 한 칸: 닉네임:프로필(비공개 항목은 -1, 학번 없음):궁합%:찜했는지:친구상태
+    // 친구상태 (14주차): 0 아무것도, 1 내가 요청 보냄, 2 나한테 요청 옴, 3 친구
     private String entry(UserService u, String id) {
         Profile other = store.getProfile(id);
         int score = Profile.score(store.getProfile(u.account().id), other);
         return store.getNick(id) + ":" + other.encodePublic() + ":" + score + ":"
-                + (store.isLiked(u.account().id, id) ? 1 : 0);
+                + (store.isLiked(u.account().id, id) ? 1 : 0) + ":" + friendState(u.account().id, id);
+    }
+
+    private int friendState(String me, String id) {
+        if (store.isFriend(me, id)) return 3;
+        if (store.requested(me, id)) return 1;
+        if (store.requested(id, me)) return 2;
+        return 0;
     }
 
     // 같은 성별 회원 전체, 궁합 높은 순
@@ -91,7 +99,9 @@ public class MemberHandler implements CommandHandler {
         return ids;
     }
 
-    private String entries(UserService u, List<String> ids) {
+    // 친구 목록에서도 씀 (같은 성별 회원만 골라서)
+    String entries(UserService u, List<String> ids) {
+        ids.removeIf(id -> !sameGenderMember(u, id));
         StringBuilder sb = new StringBuilder();
         for (String id : ids) {
             if (sb.length() > 0) sb.append(";");

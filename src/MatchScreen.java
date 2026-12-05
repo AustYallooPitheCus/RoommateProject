@@ -7,9 +7,10 @@
 //         4명이 차면 10초 뒤 자동 시작 (남은 초를 보여줌)
 //   매칭 중: "N명 모였어요" + [매칭 취소]
 //   게임 중: 판(GameView). 오른쪽 위 버튼은 [기권] (탈락, 등수가 정해졌으면 [나가기])
-// 친구 = 내가 찜한 사람 + 1:1 대화한 사람 중 접속 중인 사람 (서버가 /X_FRIENDS로 골라서 줌)
+// 친구 = 친구 탭에서 서로 친구가 된 사람 중 접속 중인 사람 (서버가 /X_FRIENDS로 골라서 줌. 14주차에 바꿈)
 // 서버 명령 앞부분(접두어)만 게임마다 다름: /YUT_, /HG_
 
+import java.awt.AlphaComposite;
 import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Font;
@@ -47,6 +48,8 @@ public abstract class MatchScreen extends AppFrame.Screen {
     private final List<String> members = new ArrayList<>(), pending = new ArrayList<>();
     private boolean queued;
     private int waiting;                                // 매칭 중 내 자리(4명짜리)에 지금 모인 사람 수 (우리 파티 포함)
+    private boolean wasStarted;                         // 판이 떠 있었는지 (대기실로 돌아온 순간을 알려고)
+    private int lobbyWaiting;                           // (14주차) 매칭 전, 지금 시작하면 같이 들어갈 자리에 모여 있는 사람 수 (/X_WAITING)
     private int dots;
 
     // ===== 부품 =====
@@ -135,7 +138,12 @@ public abstract class MatchScreen extends AppFrame.Screen {
         // ---- 게임 판 ----
         viewComp.setBounds(12, 84, W - 24, H - 92);
         add(viewComp);
-        view.onChange(this::refresh);
+        view.onChange(() -> {
+            boolean now = view.isStarted();
+            if (wasStarted && !now && key.equals(app.current())) app.send(prefix + "WATCH 1"); // 게임에서 대기실로 돌아오면 모인 인원 다시 받기
+            wasStarted = now;
+            refresh();
+        });
 
         // ---- 친구 고르기 (위에 덮는 카드) ----
         picker = new FriendPicker();
@@ -153,12 +161,15 @@ public abstract class MatchScreen extends AppFrame.Screen {
 
     @Override
     public void onShow() {
+        app.send(prefix + "WATCH 1"); // 대기실을 여는 순간부터 랜덤 매칭에 모인 인원을 받음 (14주차)
         refresh();
     }
 
     @Override
     public void onHide() {
         picker.setVisible(false);
+        app.send(prefix + "WATCH 0");
+        Sound.stop("fanfare"); // 게임 화면을 떠나면 빵빠레도 끝 (14주차)
     }
 
     private boolean amLeader() {
@@ -224,6 +235,7 @@ public abstract class MatchScreen extends AppFrame.Screen {
         switch (cmd.substring(prefix.length())) {
             case "PARTY": party(rest); return;
             case "QUEUED": queued(rest); return;
+            case "WAITING": lobbyWaiting = Integer.parseInt(rest.trim()); refresh(); return;
             case "CANCELED": canceled(rest); return;
             case "FRIENDS": friends(rest); return;
             case "MATCH": match(rest); return;
@@ -307,6 +319,11 @@ public abstract class MatchScreen extends AppFrame.Screen {
             list.add(new String[] { m, tag });
         }
         for (String p : pending) list.add(new String[] { p, "초대 중" });
+        int preview = 0;
+        if (!queued && !view.isStarted()) { // 매칭 전: 지금 시작하면 같이 들어갈 사람을 미리 보여줌 (누군지는 안 알려줌)
+            preview = Math.max(0, Math.min(lobbyWaiting, max - list.size()));
+            for (int i = 0; i < preview; i++) list.add(new String[] { "랜덤 플레이어", WAITING });
+        }
         if (queued) { // 매칭 중: 랜덤으로 들어온 사람만큼 빈자리를 채워서 보여줌 (누군지는 게임에서도 안 알려줌)
             int found = Math.min(max, waiting) - list.size();
             for (int i = 0; i < found; i++) list.add(new String[] { "랜덤 플레이어", RANDOM });
@@ -341,7 +358,8 @@ public abstract class MatchScreen extends AppFrame.Screen {
             mainBtn.setBackground(UI.LAVENDER);
             mainBtn.setEnabled(true);
         } else if (amLeader()) {
-            hint.setText("빈자리 " + empty + "명은 랜덤으로 채워요" + (pending.isEmpty() ? "" : " (답 안 한 초대는 취소돼요)"));
+            hint.setText((preview > 0 ? "랜덤 매칭에 " + preview + "명이 기다리고 있어요. 시작하면 같이 들어가요"
+                    : "빈자리 " + empty + "명은 랜덤으로 채워요") + (pending.isEmpty() ? "" : " (답 안 한 초대는 취소돼요)"));
             mainBtn.setText("시작하기");
             mainBtn.setBackground(UI.LAVENDER);
             mainBtn.setEnabled(true);
@@ -359,6 +377,7 @@ public abstract class MatchScreen extends AppFrame.Screen {
     // ===================== 자리 한 칸 =====================
 
     static final String RANDOM = "입장했어요"; // 랜덤 매칭으로 들어온 자리 표시
+    static final String WAITING = "매칭 대기 중"; // (14주차) 매칭 전에 미리 보여주는, 랜덤 매칭에서 기다리는 사람
 
     class Seat extends JComponent {
         private static final long serialVersionUID = 1L;
@@ -393,6 +412,8 @@ public abstract class MatchScreen extends AppFrame.Screen {
             Widgets.smooth(g2);
             int w = getWidth(), h = getHeight();
             boolean filled = nick != null && !tag.equals("초대 중");
+            // 14주차: 대기방에 들어오기만 한 상태(아직 [시작하기] 전)면 내 카드는 흐리게, 매칭을 시작하면 또렷하게
+            if (nick != null && tag.startsWith("나") && !queued) g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.45f));
             Color c = YutView.PLAYER[index];
             if (nick == null) { // 빈자리: 점선 테두리
                 g2.setColor(new Color(255, 255, 255, 110));
@@ -414,7 +435,7 @@ public abstract class MatchScreen extends AppFrame.Screen {
                 g2.setColor(filled ? new Color(c.getRed(), c.getGreen(), c.getBlue(), 120) : new Color(0xDAD5EE));
                 g2.setStroke(new BasicStroke(1.4f));
                 g2.draw(new RoundRectangle2D.Float(0.5f, 0.5f, w - 2, h - 2, 20, 20));
-                if (RANDOM.equals(tag)) { // 랜덤 플레이어: 사람 모양, 들어올 때 톡 커짐
+                if (RANDOM.equals(tag) || WAITING.equals(tag)) { // 랜덤 플레이어: 사람 모양, 들어올 때 톡 커짐
                     double t = Math.min(1, (System.currentTimeMillis() - popAt) / 420.0);
                     double sc = t < 1 ? 1 + 2.2 * Math.pow(t - 1, 3) + 1.2 * Math.pow(t - 1, 2) : 1; // 살짝 넘쳤다가 제자리
                     java.awt.geom.AffineTransform old = g2.getTransform();
@@ -503,7 +524,7 @@ public abstract class MatchScreen extends AppFrame.Screen {
             JLabel t = UI.title("친구 초대", 17f);
             t.setBounds(20, 16, 200, 26);
             add(t);
-            JLabel s = UI.sub("찜했거나 1:1 대화한 사람 중 접속한 친구");
+            JLabel s = UI.sub("친구 탭의 친구 중 접속한 사람");
             s.setBounds(20, 42, 300, 18);
             add(s);
             JButton close = UI.soft("닫기");
@@ -543,7 +564,7 @@ public abstract class MatchScreen extends AppFrame.Screen {
                 }
             }
             if (data != null && n == 0)
-                list.empty("<html><center>지금 초대할 수 있는 친구가 없어요<br>찜하거나 1:1 대화한 사람이 접속하면 보여요</center></html>");
+                list.empty("<html><center>지금 초대할 수 있는 친구가 없어요<br>친구 탭의 친구가 접속하면 보여요</center></html>");
             list.done();
         }
     }

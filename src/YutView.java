@@ -102,18 +102,23 @@ public class YutView extends JPanel implements GameView {
         final int cell;                       // 도착 칸 (완주면 DONE)
         final String result;
         final int x, y;
+        final boolean stack;                  // 내 말이 있는 칸이라 비켜 그림 (거기로 가면 업힘)
 
-        Ghost(int cell, String result, int x, int y) {
+        Ghost(int cell, String result, int x, int y, boolean stack) {
             this.cell = cell;
             this.result = result;
             this.x = x;
             this.y = y;
+            this.stack = stack;
         }
     }
 
     // ===== 모션 =====
     // 메시지 줄. 모션이 도는 동안 온 메시지는 여기서 기다렸다가 차례로 반영
-    private final ArrayDeque<String[]> queue = new ArrayDeque<>();
+    private final ArrayDeque<String[]> queue = new ArrayDeque<>(); // { 명령, 내용, 도착 시각 }
+    private long applyAt;                     // 지금 반영 중인 메시지가 도착한 시각 (차례 남은 초 계산용)
+    private boolean catchingUp;               // [더 구경하기] 뒤 밀린 메시지를 모션, 소리 없이 한꺼번에 반영하는 중
+    private boolean leaving;                  // 1등 안내에서 [나가기]를 눌러 /YUT_END만 기다리는 중
     private long busyUntil;                   // 이 시각까지는 모션 중
     private long animStart = -1;              // 던지기 모션 시작 시각 (-1이면 없음)
     private boolean throwResultSound;         // 던지기 결과 소리를 냈는지
@@ -155,13 +160,14 @@ public class YutView extends JPanel implements GameView {
         closeBtn.setVisible(false);
         add(watchBtn);
         add(leaveBtn);
-        watchBtn.addActionListener(e -> {
+        watchBtn.addActionListener(e -> { // 멈춰 있던 동안의 판을 따라잡고 다시 구경
             rankPopup = false;
-            refresh();
+            catchUp();
         });
-        leaveBtn.addActionListener(e -> app.send("/YUT_LEAVE")); // 등수가 정해진 뒤 나가기는 게임에 영향 없음
+        leaveBtn.addActionListener(e -> leaveAfterRank()); // 등수가 정해진 뒤 나가기는 게임에 영향 없음
         throwBtn.addActionListener(e -> app.send("/YUT_THROW"));
         closeBtn.addActionListener(e -> {
+            Sound.stop("fanfare"); // 결과를 닫고 나오면 빵빠레도 끝 (14주차)
             endText = null;
             started = false;
             gid = null;
@@ -181,7 +187,7 @@ public class YutView extends JPanel implements GameView {
             if (mv != null) moveSounds(mv);
             if (animStart >= 0 && !throwResultSound && animTime() >= FLY_MS) { // 윷가락이 떨어진 순간 결과 소리 (낙만)
                 throwResultSound = true;
-                if (lastResult.equals("낙")) Sound.play("nak");
+                if (lastResult.equals("낙")) sfx("nak");
             }
             if (!busy()) { // 모션 끝 -> 기다리던 메시지 반영
                 animStart = -1;
@@ -220,6 +226,7 @@ public class YutView extends JPanel implements GameView {
         out.clear();
         ranks.clear();
         rankPopup = false;
+        leaving = false;
         names.clear();
         pos.clear();
         prevs.clear();
@@ -288,7 +295,8 @@ public class YutView extends JPanel implements GameView {
     // cmd: /YUT_START 등, rest: 게임번호 뒤 부분. 줄에 세우고, 모션 중이 아니면 바로 반영
     public void onMessage(String cmd, String id, String rest) {
         if (gid == null || !gid.equals(id)) return; // 예전 게임 메시지
-        queue.add(new String[] { cmd, rest });
+        if (leaving && !cmd.equals("/YUT_END")) return; // 나가는 중이면 판 소식은 안 그림
+        queue.add(new String[] { cmd, rest, Long.toString(System.currentTimeMillis()) });
         drain();
     }
 
@@ -296,13 +304,60 @@ public class YutView extends JPanel implements GameView {
         return System.currentTimeMillis() < busyUntil;
     }
 
+    // 1등 안내가 떠 있으면 내 화면은 멈춤 (메시지는 줄에 쌓아만 둠)
+    private boolean paused() {
+        return rankPopup && endText == null;
+    }
+
     // 모션이 안 돌 때까지 줄에 있는 메시지를 차례로 반영
     private void drain() {
-        while (!busy() && !queue.isEmpty()) {
+        while (!busy() && !paused() && !queue.isEmpty()) {
             String[] m = queue.poll();
+            applyAt = Long.parseLong(m[2]);
             apply(m[0], m[1]);
         }
         refresh();
+    }
+
+    // [더 구경하기]: 멈춰 있는 동안 쌓인 메시지를 모션, 소리 없이 한꺼번에 반영해서 지금 판으로 맞춘 뒤 다시 실시간으로
+    private void catchUp() {
+        catchingUp = true;
+        while (!queue.isEmpty()) {
+            String[] m = queue.poll();
+            applyAt = Long.parseLong(m[2]);
+            apply(m[0], m[1]);
+            busyUntil = 0; // 모션은 건너뜀
+            animStart = -1;
+            mv = null;
+        }
+        catchingUp = false;
+        frame.stop();
+        refresh();
+    }
+
+    // 1등 안내에서 [나가기]
+    private void leaveAfterRank() {
+        Sound.stop("fanfare"); // 1등 안내에서 나가면 빵빠레도 끝 (14주차)
+        rankPopup = false;
+        boolean over = false;
+        for (String[] m : queue) if (m[0].equals("/YUT_END")) over = true;
+        queue.clear();
+        if (over) { // 멈춰 있는 사이에 게임이 이미 끝났으면 서버에 안 보내고 바로 나감
+            tick.stop();
+            Sound.stopBgm();
+            started = false;
+            gid = null;
+            changed.run();
+        } else {
+            leaving = true;
+            app.send("/YUT_LEAVE");
+        }
+        refresh();
+    }
+
+    // 효과음 (밀린 메시지를 한꺼번에 반영할 때는 안 냄)
+    private void sfx(String name) {
+        if (!catchingUp) Sound.play(name);
     }
 
     private void startAnim(int ms) {
@@ -315,6 +370,7 @@ public class YutView extends JPanel implements GameView {
         switch (cmd) {
             case "/YUT_START": // 순서 말수 지옥 잉태
                 started = true;
+                leaving = false;
                 Sound.startBgm();
                 endText = null;
                 players.clear();
@@ -361,10 +417,10 @@ public class YutView extends JPanel implements GameView {
                     picked = null;
                     if (current.equals(me)) {
                         log = "내 차례예요! 윷을 던져요";
-                        Sound.play("turn");
+                        sfx("turn");
                     }
                 }
-                seconds = Integer.parseInt(a[1]);
+                seconds = Math.max(0, Integer.parseInt(a[1]) - (int) ((System.currentTimeMillis() - applyAt) / 1000));
                 tick.restart();
                 break;
             case "/YUT_THROWN": { // 닉 결과 윷가락 남은결과
@@ -377,7 +433,7 @@ public class YutView extends JPanel implements GameView {
                 log = show(a[0]) + ": " + a[1] + (a[1].equals("윷") || a[1].equals("모") ? "! 한 번 더" : a[1].equals("낙") ? nakText : "");
                 animStart = System.currentTimeMillis();
                 throwResultSound = false;
-                Sound.play("throw");
+                sfx("throw");
                 startAnim(ANIM_MS);
                 break;
             }
@@ -419,12 +475,18 @@ public class YutView extends JPanel implements GameView {
                 ranks.put(a[0], Integer.parseInt(a[1]));
                 log = (a[0].equals(me) ? "내가" : show(a[0]) + "님이") + " " + a[1] + "등! 남은 사람끼리 2등을 가려요";
                 if (a[0].equals(me)) rankPopup = true;
-                Sound.play("rank");
+                sfx(a[0].equals(me) && a[1].equals("1") ? "fanfare" : "rank"); // 내가 1등이면 빵빠레
                 break;
             case "/YUT_END": // 1등,2등 이유
+                leaving = false;
                 tick.stop();
                 Sound.stopBgm();
-                if (a[1].equals("완주") || a[1].equals("기권")) Sound.play("rank");
+                boolean hadFirst = Integer.valueOf(1).equals(ranks.get(me)); // 이미 /YUT_RANK로 1등 빵빠레를 들었는지
+                if (a[1].equals("완주") || a[1].equals("기권")) {
+                    // 나머지가 나가서 내가 1등으로 끝났는데 아직 빵빠레를 못 들었으면 빵빠레
+                    boolean firstNow = !a[0].equals("-") && a[0].split(",")[0].equals(me);
+                    sfx(firstNow && !hadFirst ? "fanfare" : "rank");
+                }
                 picked = null;
                 rankPopup = false;
                 if (a[1].equals("나감")) { // 내가 기권했거나, 등수가 정해진 뒤 나감
@@ -520,15 +582,15 @@ public class YutView extends JPanel implements GameView {
         m.stepsDone = landed; // 한 칸 소리는 뺌 (12주차 수정)
         if (!m.capSound && !m.victims.isEmpty() && e >= m.walk) {
             m.capSound = true;
-            Sound.play("capture");
+            sfx("capture");
         }
         if (!m.hellSound && m.hell && e >= m.walk + m.cap) {
             m.hellSound = true;
-            Sound.play("hell");
+            sfx("hell");
         }
         if (!m.birthSound && m.birthId >= 0 && e >= m.walk + m.cap) {
             m.birthSound = true;
-            Sound.play("birth");
+            sfx("birth");
         }
     }
 
@@ -609,7 +671,7 @@ public class YutView extends JPanel implements GameView {
         throwBtn.setEnabled(myTurn() && throwsLeft > 0 && !busy());
         throwBtn.setVisible(started && endText == null && inGame);
         closeBtn.setVisible(endText != null);
-        boolean popup = rankPopup && endText == null && !busy();
+        boolean popup = paused();
         watchBtn.setVisible(popup);
         leaveBtn.setVisible(popup);
         changed.run();
@@ -656,7 +718,18 @@ public class YutView extends JPanel implements GameView {
             }
             int[] c = cell == YutGame.DONE ? doneSpot() : screen(cell);
             int k = sameCell.merge(cell, 1, Integer::sum) - 1; // 같은 칸이면 살짝 옆으로
-            list.add(new Ghost(cell, r, c[0] + k * 14, c[1] - k * 14));
+            int gx = c[0] + k * 14, gy = c[1] - k * 14;
+            if (cell == YutGame.DONE) { // 완주 미리보기가 여러 개면 위로 한 칸씩 띄움 (겹쳐서 안 보이지 않게)
+                gx = c[0];
+                gy = c[1] - k * 30;
+            }
+            // 완주(DONE)는 판 칸이 아님. 이미 완주한 말이 있어도 비켜 그리지 않음
+            boolean onMine = cell >= 0 && cell != YutGame.DONE && cell != at && firstPiece(me, cell) >= 0;
+            if (onMine) { // 도착 칸에 내 말이 이미 있으면 미리보기를 위로 비켜 그림 (그 말도 따로 누를 수 있게)
+                gx += 20;
+                gy -= 24;
+            }
+            list.add(new Ghost(cell, r, gx, gy, onMine));
         }
         return list;
     }
@@ -745,7 +818,7 @@ public class YutView extends JPanel implements GameView {
         if (!results.isEmpty() && !throwing) {
             g2.setColor(UI.TEXT_SUB);
             g2.setFont(UI.font(Font.PLAIN, 11f));
-            g2.drawString(current.equals(me) ? "쓸 결과" : "남은 결과", 14, cy + 19);
+            g2.drawString(current.equals(me) ? "결과" : "남은 결과", 14, cy + 19);
             int x = 70;
             for (String r : results) {
                 g2.setColor(Color.WHITE);
@@ -766,7 +839,7 @@ public class YutView extends JPanel implements GameView {
         }
 
         if (started && players.contains(me) && endText == null) drawTray(g2, w);
-        if (rankPopup && endText == null && !busy()) { // 내가 1등: 안내 + [나가기] [더 구경하기] 팝업
+        if (paused()) { // 내가 1등: 안내 + [나가기] [더 구경하기] 팝업. 누를 때까지 내 화면은 멈춤
             g2.setColor(new Color(40, 30, 70, 90)); // 뒤 화면 어둡게
             g2.fill(new RoundRectangle2D.Float(0, 0, w - 1, h - 1, 22, 22));
             float cx = w / 2f - 150, cyy = boardY + 30;
@@ -994,6 +1067,14 @@ public class YutView extends JPanel implements GameView {
             g2.draw(new Ellipse2D.Float(s[0] - 18, s[1] - 18, 36, 36));
         }
         for (Ghost gh : ghosts()) {
+            if (gh.stack) { // 비켜 그린 미리보기는 원래 칸까지 점선으로 이어 줌
+                int[] s = screen(gh.cell);
+                g2.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), 170));
+                g2.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1f, new float[] { 3f, 3f }, 0f));
+                g2.drawLine(s[0], s[1], gh.x, gh.y);
+                g2.setFont(UI.font(Font.BOLD, 9f));
+                g2.drawString("업기", gh.x + 15, gh.y - 8);
+            }
             g2.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), 140));
             g2.fill(new Ellipse2D.Float(gh.x - 13, gh.y - 13, 26, 26));
             g2.setColor(c.darker());
@@ -1007,7 +1088,7 @@ public class YutView extends JPanel implements GameView {
             if (gh.cell == YutGame.DONE) {
                 g2.setColor(c);
                 g2.setFont(UI.font(Font.BOLD, 9f));
-                g2.drawString("완주", gh.x - 9, gh.y - 16);
+                g2.drawString("완주", gh.x + 16, gh.y + 4); // 오른쪽에 (위로 쌓인 미리보기랑 안 겹치게)
             }
         }
     }

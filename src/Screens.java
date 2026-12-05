@@ -3,7 +3,7 @@
 //   Browse   홈. 같은 성별 회원 전체 (궁합 높은 순) + 검색, 상세 필터
 //            (처음엔 홈 카드 + 랜덤매칭이 따로 있었는데 빼고 홈에서 바로 둘러보게 바꿈)
 //   Detail   한 사람 프로필 자세히
-//   Likes    내가 찜한 사람
+//   Friends  친구 탭 (14주차, 원래 Likes 찜 탭). 받은 요청, 친구, 보낸 요청, 찜한 룸메
 //   Menu     내 프로필 수정, 환경설정, 문의사항, 로그아웃
 
 import java.awt.Color;
@@ -358,6 +358,7 @@ public class Screens {
         private final Widgets.MemberCard card = new Widgets.MemberCard();
         private final Widgets.Heart heart;
         private final JLabel status = UI.sub("");
+        private final JButton friendBtn = UI.soft("친구 추가");
         private Member m;
 
         public Detail(AppFrame app) {
@@ -374,8 +375,12 @@ public class Screens {
             heart.setLocation(W - 70, 434);
             add(heart);
             setComponentZOrder(heart, 0);
+            // 14주차 친구 버튼 (지금 상태에 따라 글자와 하는 일이 바뀜)
+            friendBtn.setBounds(20, 484, 120, 46);
+            add(friendBtn);
+            friendBtn.addActionListener(e -> friendAction());
             JButton message = UI.pill("메시지 보내기", UI.LAVENDER, Color.WHITE);
-            message.setBounds(20, 484, W - 40, 46);
+            message.setBounds(148, 484, W - 168, 46);
             add(message);
             message.addActionListener(e -> {
                 if (m != null) app.dm.open(m.nick, m.profile.avatar);
@@ -387,6 +392,7 @@ public class Screens {
             m = null;
             card.setVisible(false);
             heart.setVisible(false);
+            friendBtn.setVisible(false);
             status.setText("불러오는 중...");
             app.send("/USER " + nick);
             app.go("detail", true);
@@ -398,7 +404,28 @@ public class Screens {
             card.setVisible(true);
             heart.setOn(m.liked);
             heart.setVisible(true);
-            status.setText("");
+            String[] texts = { "친구 추가", "요청 취소", "요청 수락", "친구 끊기" };
+            friendBtn.setText(texts[Math.max(0, Math.min(3, m.friend))]);
+            friendBtn.setVisible(true);
+            status.setText(m.friend == Member.FRIEND ? "친구예요" : m.friend == Member.RECEIVED ? "나한테 친구 요청을 보냈어요" : "");
+        }
+
+        private void friendAction() {
+            if (m == null) return;
+            switch (m.friend) {
+                case Member.NONE: app.send("/FRIEND_REQ " + m.nick); break;
+                case Member.SENT: app.send("/FRIEND_CANCEL " + m.nick); break;
+                case Member.RECEIVED: app.send("/FRIEND_ACCEPT " + m.nick); break;
+                default: {
+                    int r = JOptionPane.showConfirmDialog(app, m.nick + "님과 친구를 끊을까요?", "친구 끊기", JOptionPane.YES_NO_OPTION);
+                    if (r == JOptionPane.YES_OPTION) app.send("/FRIEND_DEL " + m.nick);
+                }
+            }
+        }
+
+        // 친구 상태가 바뀌었으면 보고 있는 프로필을 다시 받아옴
+        public void reload(String nick) {
+            if (m != null && m.nick.equals(nick) && "detail".equals(app.current())) app.send("/USER " + nick);
         }
 
         public void liked(String nick, boolean on) {
@@ -409,38 +436,178 @@ public class Screens {
         }
     }
 
-    // ===================== 찜 =====================
-    public static class Likes extends AppFrame.Screen {
+    // ===================== 친구 탭 (14주차, 원래 찜 탭) =====================
+    // 위에서부터 요청받은 친구, 친구, 요청 보낸 친구, 찜한 친구
+    // 한 칸에 5명 이상이면 제목 줄을 눌러서 접고 펼 수 있음 (처음엔 펼쳐져 있음)
+    // 친구는 요청을 상대가 수락해야 되고, 찜은 나 혼자 누르는 것. 친구이면서 찜한 사람은 친구 칸에만 (하트가 켜져 있음)
+    public static class Friends extends AppFrame.Screen {
         private static final long serialVersionUID = 1L;
         private final AppFrame app;
         private final RowList list = new RowList();
-
-        public Likes(AppFrame app) {
-            super("likes");
+        private List<Member> friends = new ArrayList<>(), recv = new ArrayList<>(), sent = new ArrayList<>(),
+                liked = new ArrayList<>();
+        private static final int FOLD_MIN = 5;                          // 이 인원부터 접기/펼치기
+        private final java.util.Set<String> folded = new java.util.HashSet<>(); // 접어 둔 칸 제목
+        public Friends(AppFrame app) {
+            super("friends");
             this.app = app;
-            header("찜한 룸메", "하트를 누른 사람이 여기 모여요");
+            header("친구", "친구 추가는 프로필에서 해요. 상대가 수락하면 친구");
             list.scroll.setBounds(10, 88, W - 20, AppFrame.SCREEN_H - 96);
             add(list.scroll);
         }
 
         @Override
         public void onShow() {
+            reload();
+        }
+
+        void reload() {
+            app.send("/FRIENDS");
             app.send("/LIKES");
         }
 
-        public void setList(List<Member> ms) {
+        public void setFriends(List<Member> ms) {
+            friends = ms;
+            rebuild();
+        }
+
+        public void setReceived(List<Member> ms) {
+            recv = ms;
+            rebuild();
+        }
+
+        public int received() {
+            return recv.size();
+        }
+
+        public void setSent(List<Member> ms) {
+            sent = ms;
+            rebuild();
+        }
+
+        public void setLikes(List<Member> ms) {
+            liked = ms;
+            rebuild();
+        }
+
+        private void rebuild() {
             list.clear();
-            for (Member m : ms) {
-                list.add(new Widgets.MemberRow(m, () -> app.detail.open(m.nick),
-                        () -> app.send("/LIKE " + m.nick + " " + (m.liked ? 0 : 1))));
+            if (!recv.isEmpty() && section("요청받은 친구", recv.size())) {
+                for (Member m : recv) {
+                    list.add(new ActionRow(m, "친구 요청을 보냈어요", () -> app.detail.open(m.nick),
+                            "거절", () -> app.send("/FRIEND_DECLINE " + m.nick),
+                            "수락", () -> app.send("/FRIEND_ACCEPT " + m.nick)));
+                }
             }
-            if (ms.isEmpty()) list.empty("아직 찜한 사람이 없어요");
+            if (section("친구", friends.size())) for (Member m : friends) list.add(memberRow(m));
+            if (friends.isEmpty()) note("아직 친구가 없어요. 프로필에서 [친구 추가]를 눌러 봐요");
+            if (!sent.isEmpty() && section("요청 보낸 친구", sent.size())) {
+                for (Member m : sent) {
+                    list.add(new ActionRow(m, "수락을 기다리는 중", () -> app.detail.open(m.nick),
+                            null, null, "취소", () -> app.send("/FRIEND_CANCEL " + m.nick)));
+                }
+            }
+            ArrayList<Member> onlyLiked = new ArrayList<>();
+            for (Member m : liked) if (m.friend != Member.FRIEND) onlyLiked.add(m);
+            if (section("찜한 친구", onlyLiked.size())) for (Member m : onlyLiked) list.add(memberRow(m));
+            if (onlyLiked.isEmpty()) note("하트를 누른 사람이 여기 모여요");
             list.done();
         }
 
-        // 여기서 하트를 끄면 목록에서 빠지게 다시 받아옴
+        private Widgets.MemberRow memberRow(Member m) {
+            return new Widgets.MemberRow(m, () -> app.detail.open(m.nick),
+                    () -> app.send("/LIKE " + m.nick + " " + (m.liked ? 0 : 1)));
+        }
+
+        // 칸 제목 줄. 5명 이상이면 오른쪽에 [접기]/[펼치기]가 붙고 줄을 누르면 바뀜
+        // 돌려주는 값: 그 칸 사람들을 보여줄지 (접혀 있으면 false)
+        private boolean section(String title, int n) {
+            boolean foldable = n >= FOLD_MIN;
+            boolean open = !foldable || !folded.contains(title);
+            JPanel row = new JPanel(null);
+            row.setOpaque(false);
+            Dimension d = new Dimension(340, 34);
+            row.setPreferredSize(d);
+            row.setMaximumSize(d);
+            JLabel l = UI.title(title + "  " + n, 14f);
+            l.setBounds(6, 8, 240, 24);
+            row.add(l);
+            if (foldable) {
+                JLabel t = new JLabel(open ? "접기 ▲" : "펼치기 ▼");
+                t.setFont(UI.font(Font.BOLD, 11.5f));
+                t.setForeground(UI.LAVENDER);
+                t.setHorizontalAlignment(SwingConstants.RIGHT);
+                t.setBounds(240, 8, 94, 24);
+                row.add(t);
+                Widgets.onClick(row, () -> {
+                    if (!folded.remove(title)) folded.add(title);
+                    rebuild();
+                });
+            }
+            list.add(row);
+            return open;
+        }
+
+        private void note(String msg) {
+            JLabel l = UI.sub(msg);
+            l.setHorizontalAlignment(SwingConstants.CENTER);
+            Dimension d = new Dimension(340, 44);
+            l.setPreferredSize(d);
+            l.setMaximumSize(d);
+            list.add(l);
+        }
+
+        // 하트를 켜고 끄면 친구 칸, 찜 칸이 바뀌니까 다시 받아옴
         public void liked(String nick, boolean on) {
-            if ("likes".equals(app.current())) app.send("/LIKES");
+            if ("friends".equals(app.current())) app.send("/LIKES");
+        }
+    }
+
+    // 요청 한 줄: 프로필 + 글 + 버튼 1~2개 (받은 요청 [거절][수락], 보낸 요청 [취소])
+    static class ActionRow extends JPanel {
+        private static final long serialVersionUID = 1L;
+
+        ActionRow(Member m, String text, Runnable onOpen, String b1, Runnable r1, String b2, Runnable r2) {
+            setOpaque(false);
+            setLayout(null);
+            Dimension d = new Dimension(340, 70);
+            setPreferredSize(d);
+            setMaximumSize(d);
+            setMinimumSize(d);
+            Avatar av = new Avatar(m.profile.avatar, 48);
+            av.setLocation(10, 11);
+            add(av);
+            JLabel nick = UI.title(m.nick, 14f);
+            nick.setBounds(70, 12, 140, 22);
+            add(nick);
+            JLabel sub = UI.sub(text);
+            sub.setBounds(70, 36, 150, 20);
+            add(sub);
+            int x = 340 - 12;
+            for (Object[] b : new Object[][] { { b2, r2, true }, { b1, r1, false } }) {
+                if (b[0] == null) continue;
+                JButton btn = (boolean) b[2] ? UI.pill((String) b[0], UI.LAVENDER, Color.WHITE) : UI.soft((String) b[0]);
+                btn.setFont(UI.font(Font.BOLD, 12f));
+                btn.setMargin(new Insets(0, 0, 0, 0));
+                x -= 56;
+                btn.setBounds(x, 20, 52, 30);
+                x -= 4;
+                Runnable r = (Runnable) b[1];
+                btn.addActionListener(e -> r.run());
+                add(btn);
+            }
+            Widgets.onClick(this, onOpen);
+        }
+
+        @Override
+        protected void paintComponent(java.awt.Graphics g) {
+            java.awt.Graphics2D g2 = (java.awt.Graphics2D) g.create();
+            g2.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setColor(new Color(255, 255, 255, 170));
+            g2.fill(new java.awt.geom.RoundRectangle2D.Float(0, 2, getWidth() - 1, getHeight() - 6, 20, 20));
+            g2.setColor(new Color(255, 255, 255, 235));
+            g2.draw(new java.awt.geom.RoundRectangle2D.Float(0, 2, getWidth() - 1, getHeight() - 6, 20, 20));
+            g2.dispose();
         }
     }
 

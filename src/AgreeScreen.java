@@ -9,11 +9,13 @@ public class AgreeScreen extends AppFrame.Screen {
     private static final long serialVersionUID = 1L;
     private static final Color GREEN = new Color(0x16734D), RED = new Color(0xB73549);
     private final JPanel content = new JPanel(null);
+    private final AppFrame app;
     private final JLabel stepText = UI.title("", 17f);
     private final JButton skip = UI.soft("다음 게임 (테스트)");
     private final Random random = new Random();
     private final Timer clock;
     private Timer transition;
+    private Confetti confetti;   // 다 통과했을 때 꽃가루 (14주차)
     private final JLabel[] reels = new JLabel[3];
     private final JButton[] stops = new JButton[3];
     private final int[] positions = new int[3];
@@ -28,6 +30,7 @@ public class AgreeScreen extends AppFrame.Screen {
 
     public AgreeScreen(AppFrame app) {
         super("game");
+        this.app = app;
         header("동의하기 게임", "혼자 도전 / 실패하면 처음부터", () -> { if (app != null) app.goBack(); });
         JButton restart = UI.soft("처음부터");
         restart.setFont(UI.font(Font.PLAIN, 11f));
@@ -48,8 +51,14 @@ public class AgreeScreen extends AppFrame.Screen {
         reset();
     }
 
-    @Override public void onShow() { reset(); }
-    @Override public void onHide() { cancelTimers(); charging = false; flying = false; }
+    @Override public void onShow() { reset(); Sound.startBgm("bgm_agree"); } // 동의하기 게임 배경음 (14주차)
+    @Override public void onHide() { // 게임 탭으로 나가면 배경음, 빵빠레 둘 다 끔
+        cancelTimers();
+        charging = false;
+        flying = false;
+        Sound.stopBgm("bgm_agree");
+        Sound.stop("fanfare");
+    }
 
     public void reset() {
         cancelTimers();
@@ -61,6 +70,7 @@ public class AgreeScreen extends AppFrame.Screen {
     private void cancelTimers() {
         if (clock != null) clock.stop();
         if (transition != null) transition.stop();
+        if (confetti != null) confetti.timer.stop();
     }
 
     private JLabel label(String text, int y, float size) {
@@ -248,9 +258,11 @@ public class AgreeScreen extends AppFrame.Screen {
         JLabel verdict = label(success ? "동의" : "비동의", 155, 48f);
         verdict.setForeground(success ? GREEN : RED);
         label(success ? (stage == 3 ? "모든 약관에 동의했어요!" : "다음 약관으로 넘어갑니다") : "처음부터 다시 도전해요", 222, 17f);
-        if (success && stage == 3) {
+        if (success && stage == 3) { // "동의"를 잠깐 보여주고 축하 화면으로
             skip.setEnabled(false);
-            button("다시 하기", UI.LAVENDER, 70, 302, 220, this::reset);
+            transition = new Timer(1200, e -> finish());
+            transition.setRepeats(false);
+            transition.start();
         } else {
             transition = new Timer(1200, e -> {
                 stage = success ? stage + 1 : 1;
@@ -261,6 +273,68 @@ public class AgreeScreen extends AppFrame.Screen {
         }
         content.revalidate();
         content.repaint();
+    }
+
+    // 3단계까지 다 통과했을 때 축하 화면 (14주차)
+    private void finish() {
+        content.removeAll();
+        stepText.setText("완료 / 모든 약관 통과");
+        JLabel title = label("동의에 성공했습니다!", 120, 26f);
+        title.setForeground(GREEN);
+        label("축하해요! 세 가지 약관을 전부 통과했어요", 182, 15f);
+        JLabel sub = label("이제 룸메와 같이 살 준비 끝", 210, 13f);
+        sub.setForeground(UI.TEXT_SUB);
+        button("완료", UI.LAVENDER, 70, 290, 220, () -> { if (app != null) app.goBack(); else reset(); }); // 게임 탭으로
+        confetti = new Confetti();
+        confetti.setBounds(0, 0, 360, 500);
+        content.add(confetti); // 마지막에 넣어서 글자, 버튼 뒤에 그려짐
+        confetti.timer.start();
+        Sound.play("fanfare"); // 다 통과하면 빵빠레
+        content.revalidate();
+        content.repaint();
+    }
+
+    // 위에서 떨어지는 꽃가루. 2.5초 동안
+    private class Confetti extends JPanel {
+        private static final long serialVersionUID = 1L;
+        private final Color[] colors = { GREEN, RED, UI.LAVENDER, new Color(0xF2B33D), new Color(0x4A90D9) };
+        private final double[][] bits = new double[70][]; // x, 떨어지기 시작하는 시각(초), 속도, 흔들림, 색, 크기
+        private final long start = System.nanoTime();
+        final Timer timer;
+
+        Confetti() {
+            setOpaque(false);
+            for (int i = 0; i < bits.length; i++) {
+                bits[i] = new double[] { random.nextDouble() * 360, random.nextDouble() * 0.9, 220 + random.nextDouble() * 160,
+                        random.nextDouble() * Math.PI * 2, random.nextInt(colors.length), 5 + random.nextDouble() * 5 };
+            }
+            timer = new Timer(16, e -> {
+                repaint();
+                if ((System.nanoTime() - start) / 1e9 > 2.6) ((Timer) e.getSource()).stop();
+            });
+        }
+
+        @Override protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            double t = (System.nanoTime() - start) / 1e9;
+            if (t > 2.6) return;
+            Graphics2D g2 = (Graphics2D) g.create();
+            Widgets.smooth(g2);
+            for (double[] b : bits) {
+                double life = t - b[1];
+                if (life < 0) continue;
+                double y = -10 + life * b[2];
+                double x = b[0] + Math.sin(life * 4 + b[3]) * 14;
+                if (y > 500) continue;
+                Color c = colors[(int) b[4]];
+                int alpha = t > 2.0 ? (int) (255 * Math.max(0, (2.6 - t) / 0.6)) : 255; // 끝날 때 흐려짐
+                g2.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), alpha));
+                g2.rotate(life * 5 + b[3], x, y);
+                g2.fill(new java.awt.geom.Rectangle2D.Double(x - b[5] / 2, y - b[5] / 4, b[5], b[5] / 2));
+                g2.rotate(-(life * 5 + b[3]), x, y);
+            }
+            g2.dispose();
+        }
     }
 
     private class GolfCanvas extends JPanel {

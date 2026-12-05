@@ -7,15 +7,16 @@
 //   게임 중: /HG_FLIP(카드 내기), /HG_FAKE(내는 척), /HG_RING(종), /HG_LEAVE(나가기)
 // 보내는 것 (게임 사람 모두에게, 이름은 윷놀이처럼 동물 이름)
 //   /HG_MATCH 게임 내이름 이름=닉|-,...      (사람마다 다름)
-//   /HG_START 게임 순서 피 페이크수 목표피
+//   /HG_START 게임 순서 피 페이크수 피칸수    (14주차: 피칸수는 처음 피와 같음. 맞혀도 안 늘어남)
 //   /HG_TURN 게임 이름 초                    한 차례 5초, 지나면 서버가 대신 냄
 //   /HG_FLIP 게임 이름 과일 개수 남은카드
 //   /HG_FAKE 게임 이름                       내는 척 (남은 횟수는 본인만 /HG_FAKES 남은수)
 //   /HG_RING 게임 이름 결과 피               결과: 맞음, 늦음, 틀림
 //   /HG_ROUND 게임 이긴사람 깎인사람들        맞은 종 정산 (이긴 사람이 카드를 가져감. 피 깎이는 사람은 없어서 깎인사람들은 -)
+//   /HG_SHUFFLE 게임                         모두 카드를 다 냈는데 종 칠 일이 없음 -> 판의 카드를 섞어서 다시 나눔 (14주차)
 //   /HG_BOARD 게임 이름:피:과일,개수:남은카드;...
-//   /HG_OUT 게임 이름 이유                   이유: 피(피 0), 카드(카드 0장인데 남이 종을 맞힘), 나감
-//   /HG_END 게임 등수순서 이유
+//   /HG_OUT 게임 이름 이유                   이유: 피(피 0, 들고 있던 카드는 판으로), 카드(카드 0장인데 남이 종을 맞힘), 나감
+//   /HG_END 게임 등수순서 이유                이유: 생존(마지막 1명), 기권(다 나감), 나감(나만 나감)
 // 실패는 /HG_FAIL 이유
 
 import java.util.ArrayList;
@@ -145,13 +146,13 @@ public class HalliHandler implements CommandHandler {
             }
             me.getValue().WriteOne("/HG_MATCH " + s.id + " " + me.getKey() + " " + sb);
         }
-        send(s, "/HG_START " + s.id + " " + String.join(",", seat) + " " + HalliGame.HP + " " + HalliGame.FAKES + " " + HalliGame.WIN_HP);
+        send(s, "/HG_START " + s.id + " " + String.join(",", seat) + " " + HalliGame.HP + " " + HalliGame.FAKES + " " + HalliGame.HP);
         send(s, "/HG_BOARD " + s.id + " " + g.boardText());
         turn(s);
     }
 
     // 차례 알림 + 5초 타이머
-    // 아무도 낼 카드가 없으면 차례 알림 없이 5초 기다림 (그사이 5개면 종을 칠 수 있음). 아무 일 없으면 끝
+    // 아무도 낼 카드가 없으면 차례 알림 없이 5초 기다림 (그사이 5개면 종을 칠 수 있음). 아무 일 없으면 다시 섞어서 나눔
     private void turn(Session s) {
         if (s.game.isOver()) return;
         final int v = ++s.version;
@@ -174,8 +175,12 @@ public class HalliHandler implements CommandHandler {
         if (r.equals("이미침")) return;
         send(s, "/HG_RING " + s.id + " " + name + " " + r + " " + s.game.hp(name));
         if (r.equals("틀림")) {
-            if (!s.game.alive(name)) out(s, name, "피");
-            if (s.game.isOver()) end(s, "완주");
+            if (!s.game.alive(name)) {
+                out(s, name, "피");
+                send(s, "/HG_BOARD " + s.id + " " + s.game.boardText()); // 그 사람 카드가 판으로 감
+                if (s.game.isOver()) end(s, "생존");
+                else if (!s.game.bellOpen()) turn(s); // 차례였으면 다음 사람, 다 냈으면 다시 기다림
+            }
         } else if (r.equals("맞음")) { // 잠깐 다른 사람 치는 순서를 모은 뒤 정산. 그동안 차례 타이머는 멈춤
             s.version++;
             timer.schedule(() -> resolve(s), BELL_MS, TimeUnit.MILLISECONDS);
@@ -189,7 +194,7 @@ public class HalliHandler implements CommandHandler {
         send(s, "/HG_BOARD " + s.id + " " + s.game.boardText());
         for (String o : r.out) out(s, o, "피");
         for (String o : r.noCards) out(s, o, "카드");
-        if (s.game.isOver()) end(s, "목표");
+        if (s.game.isOver()) end(s, "생존");
         else turn(s);
     }
 
@@ -219,12 +224,14 @@ public class HalliHandler implements CommandHandler {
         else if (wasTurn && !s.game.bellOpen()) turn(s);
     }
 
-    // 5초 동안 안 내면 서버가 대신 냄. 카드가 다 떨어진 상태로 5초가 지나면 끝
+    // 5초 동안 안 내면 서버가 대신 냄. 모두 카드를 다 낸 상태로 5초가 지나면 판의 카드를 섞어서 다시 나눔
     private synchronized void timeout(Session s, int v) {
         if (v != s.version || s.game.isOver() || s.game.bellOpen()) return;
         if (s.game.stuck()) {
-            s.game.endByCards();
-            end(s, "카드소진");
+            s.game.redeal();
+            send(s, "/HG_SHUFFLE " + s.id);
+            send(s, "/HG_BOARD " + s.id + " " + s.game.boardText());
+            turn(s);
             return;
         }
         try {
