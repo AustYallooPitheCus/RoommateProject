@@ -1,7 +1,7 @@
 // Matchmaker.java
 // 미니게임 같이 할 사람 모으기 (13주차). 윷놀이에서 쓰던 파티, 친구 초대, 랜덤 매칭을 할리갈리도 같이 쓰려고 따로 뺌
 //   명령 이름 앞부분(접두어)만 게임마다 다름: 윷놀이 /YUT_, 할리갈리 /HG_
-//   /X_FRIENDS                     초대할 수 있는 친구 목록 (찜했거나 1:1 대화한 사람, 접속 중, 같은 성별)
+//   /X_FRIENDS                     초대할 수 있는 친구 목록 (서로 친구인 사람, 접속 중, 같은 성별)
 //   /X_INVITE 닉                   친구 초대 (파티가 없으면 내가 방장인 파티를 새로 만듦)
 //   /X_ACCEPT 방장닉, /X_DECLINE 방장닉
 //   /X_PARTY_LEAVE                 파티에서 나가기
@@ -14,6 +14,9 @@
 // 할리갈리(13주차 수정): 2명째가 들어온 때부터 1분 안에 방장이 시작할 수 있고, 1분이 지나면 모인 인원으로 자동 시작
 //   4명이 차면 그때부터 10초 안에 방장이 시작 안 하면 자동 시작
 //   /X_QUEUED 모인인원 방장여부 남은초   남은초는 자동 시작까지 남은 시간 (해당 없으면 -1)
+// 14주차: 대기실에 들어오기만 해도 랜덤 매칭에 몇 명 모여 있는지 보여줌
+//   /X_WATCH 1|0                   대기실 화면을 열었다 / 닫았다
+//   /X_WAITING 인원                (대기실을 보는 사람에게) 지금 시작하면 같이 들어갈 자리에 모여 있는 사람 수. 대기열이 바뀔 때마다
 // 이 클래스는 자기 객체로 잠금. 게임 핸들러는 따로 잠그고, 여기서 게임 쪽은 잠금 없이 읽기만 함 (서로 기다리는 일 없게)
 
 import java.util.ArrayList;
@@ -53,6 +56,7 @@ public class Matchmaker {
     // 다른 스레드(다른 게임의 매칭)에서 잠금 없이 읽을 수 있게 ConcurrentHashMap. 바꾸는 건 이 객체 잠금 안에서만
     private final Map<UserService, Party> parties = new ConcurrentHashMap<>();
     private final List<Party> queue = new ArrayList<>(); // 먼저 들어온 순서
+    private final LinkedHashSet<UserService> watchers = new LinkedHashSet<>(); // 대기실 화면을 보고 있는 사람 (14주차)
     private long waitMs;                                  // 최소 인원이 모인 뒤 자동 시작까지 (0이면 최대 인원이 찰 때까지 기다림, 윷놀이)
     private long fullWaitMs;                              // 꽉 찬 뒤 자동 시작까지 (0이면 차자마자 시작)
 
@@ -102,7 +106,7 @@ public class Matchmaker {
     }
 
     String[] commands() {
-        String[] c = { "FRIENDS", "INVITE", "ACCEPT", "DECLINE", "PARTY_LEAVE", "QUEUE", "CANCEL", "START_NOW" };
+        String[] c = { "FRIENDS", "INVITE", "ACCEPT", "DECLINE", "PARTY_LEAVE", "QUEUE", "CANCEL", "START_NOW", "WATCH" };
         for (int i = 0; i < c.length; i++) c[i] = prefix + c[i];
         return c;
     }
@@ -127,19 +131,15 @@ public class Matchmaker {
             case "QUEUE":       enqueue(u); break;
             case "CANCEL":      cancel(u); break;
             case "START_NOW":   startNow(u); break;
+            case "WATCH":       watch(u, arg.equals("1")); break;
         }
     }
 
     // ===================== 친구 =====================
 
-    // 찜했거나 1:1 대화를 한 사람
+    // 친구 탭에서 서로 친구가 된 사람 (14주차. 전에는 찜했거나 1:1 대화한 사람이었음)
     private boolean isFriend(UserService me, UserService other) {
-        String a = me.account().id, b = other.account().id;
-        if (ctx.store.isLiked(a, b)) return true;
-        for (ServerStore.Dm d : ctx.store.lastPerPartner(a)) {
-            if (d.from.equals(b) || d.to.equals(b)) return true;
-        }
-        return false;
+        return ctx.store.isFriend(me.account().id, other.account().id);
     }
 
     // 이 게임에서 게임 중이거나 다른 파티에 묶여 있거나, 다른 미니게임을 하는 중이면 바쁨
@@ -229,6 +229,7 @@ public class Matchmaker {
         if (p.queued) unqueue(p);
         p.members.remove(u);
         u.WriteOne(prefix + "PARTY -");
+        waitingState(u.gender());
         if (p.leader == u) {
             for (UserService inv : p.pending) inv.WriteOne(prefix + "INVITE_GONE " + u.nick());
             p.pending.clear();
@@ -244,6 +245,7 @@ public class Matchmaker {
         for (UserService x : p.pending) w.append(w.length() > 0 ? "," : "").append(x.nick());
         String msg = prefix + "PARTY " + p.leader.nick() + " " + m + " " + (w.length() == 0 ? "-" : w.toString());
         for (UserService x : p.members) x.WriteOne(msg);
+        waitingState(p.leader.gender()); // 파티 인원이 바뀌면 들어갈 수 있는 자리도 달라짐
     }
 
     // ===================== 매칭 =====================
@@ -371,6 +373,39 @@ public class Matchmaker {
                 for (UserService x : p.members) x.WriteOne(prefix + "QUEUED " + n + " " + (p == first && x == p.leader ? 1 : 0) + " " + sec);
             }
         }
+        waitingState(gender); // 대기실만 보고 있는 사람에게도
+    }
+
+    // ===================== 대기실에서 모인 인원 보기 (14주차) =====================
+
+    private void watch(UserService u, boolean on) {
+        if (!on) {
+            watchers.remove(u);
+            return;
+        }
+        watchers.add(u);
+        waitingState(u.gender());
+    }
+
+    // 대기실을 보고 있는 같은 성별에게 /X_WAITING 인원. 매칭 중이거나 게임 중인 사람은 뺌 (매칭 중이면 /X_QUEUED로 앎)
+    private void waitingState(String gender) {
+        if (watchers.isEmpty()) return;
+        List<List<Party>> bins = groups(gender);
+        for (UserService w : watchers) {
+            if (!w.gender().equals(gender) || inGame.test(w)) continue;
+            Party p = parties.get(w);
+            if (p != null && p.queued) continue;
+            w.WriteOne(prefix + "WAITING " + waitingFor(bins, p == null ? 1 : p.members.size()));
+        }
+    }
+
+    // 우리 파티(k명)가 지금 매칭을 시작하면 들어갈 자리에 이미 모여 있는 사람 수 (groups와 같은 규칙: 들어갈 수 있는 첫 자리, 없으면 새 자리라 0)
+    private int waitingFor(List<List<Party>> bins, int k) {
+        for (List<Party> b : bins) {
+            int n = count(b);
+            if (n + k <= max) return n;
+        }
+        return 0;
     }
 
     private void start(List<Party> pick) {
@@ -390,6 +425,7 @@ public class Matchmaker {
 
     // 연결이 끊김
     synchronized void disconnected(UserService u) {
+        watchers.remove(u);
         leaveParty(u);
         for (Party p : new LinkedHashSet<>(parties.values())) {
             if (p.pending.remove(u)) partyState(p);

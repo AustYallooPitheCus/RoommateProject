@@ -3,6 +3,8 @@
 //   nicknames.txt  계정=닉네임
 //   profiles.txt   계정=프로필(Profile.encode)
 //   likes.txt      계정=찜한계정,찜한계정,...
+//   friends.txt    계정=친구계정,...                  (14주차 친구. 양쪽 줄에 서로 들어감)
+//   friend_requests.txt  받는계정=요청보낸계정,...    (14주차 아직 수락 안 한 친구 요청)
 //   dms.txt        보낸계정|받는계정|시간|종류|내용(URL 인코딩)   <- 1:1 메시지. 한 줄씩 뒤에 붙임
 //                  종류: T 글자, I 내 정보(룸메 신청), P 사진, V 동영상 (종류 칸이 없는 옛날 줄은 T)
 //   uploads/       사진, 동영상 파일 (파일 이름 = 아이디)
@@ -32,6 +34,8 @@ public class ServerStore {
     private static final Path PROFILE_FILE = Paths.get("profiles.txt");
     private static final Path LIKE_FILE = Paths.get("likes.txt");
     private static final Path DM_FILE = Paths.get("dms.txt");
+    private static final Path FRIEND_FILE = Paths.get("friends.txt");
+    private static final Path REQUEST_FILE = Paths.get("friend_requests.txt");
 
     // 1:1 메시지 하나 (계정 아이디로 저장. 화면에 보낼 때 닉네임으로 바꿈)
     public static class Dm {
@@ -51,6 +55,8 @@ public class ServerStore {
     private final Map<String, Profile> profiles = new LinkedHashMap<>();
     private final Map<String, LinkedHashSet<String>> likes = new LinkedHashMap<>();
     private final List<Dm> dms = new ArrayList<>();
+    private final Map<String, LinkedHashSet<String>> friends = new LinkedHashMap<>();
+    private final Map<String, LinkedHashSet<String>> requests = new LinkedHashMap<>(); // 받는 사람 -> 보낸 사람들
     private final Consumer<String> log; // 서버 화면에 찍기
 
     public ServerStore(Consumer<String> log) {
@@ -73,13 +79,9 @@ public class ServerStore {
                 log.accept("프로필 줄 무시 (" + kv[0] + "): " + e.getMessage()); // 한 줄이 깨져도 나머지는 읽음
             }
         }
-        for (String line : readLines(LIKE_FILE)) {
-            String[] kv = split(line);
-            if (kv == null) continue;
-            LinkedHashSet<String> set = new LinkedHashSet<>();
-            for (String t : kv[1].split(",")) if (!t.isEmpty()) set.add(t);
-            likes.put(kv[0], set);
-        }
+        readSets(LIKE_FILE, likes);
+        readSets(FRIEND_FILE, friends);
+        readSets(REQUEST_FILE, requests);
         for (String line : readLines(DM_FILE)) {
             String[] p = line.split("\\|", 5); // 내용은 URL 인코딩이라 | 가 안 들어있음
             if (p.length != 4 && p.length != 5) continue;
@@ -103,6 +105,25 @@ public class ServerStore {
             log.accept(p + " 읽기 실패: " + e);
             return Collections.emptyList();
         }
+    }
+
+    // "계정=계정,계정" 줄들을 표로 (찜, 친구, 친구 요청이 다 같은 모양)
+    private void readSets(Path p, Map<String, LinkedHashSet<String>> map) {
+        for (String line : readLines(p)) {
+            String[] kv = split(line);
+            if (kv == null) continue;
+            LinkedHashSet<String> set = new LinkedHashSet<>();
+            for (String t : kv[1].split(",")) if (!t.isEmpty()) set.add(t);
+            map.put(kv[0], set);
+        }
+    }
+
+    private void writeSets(Path p, Map<String, LinkedHashSet<String>> map) {
+        Map<String, String> m = new LinkedHashMap<>();
+        for (Map.Entry<String, LinkedHashSet<String>> e : map.entrySet()) {
+            if (!e.getValue().isEmpty()) m.put(e.getKey(), String.join(",", e.getValue()));
+        }
+        writeMap(p, m);
     }
 
     private static String[] split(String line) {
@@ -131,9 +152,7 @@ public class ServerStore {
     }
 
     private void saveLikes() {
-        Map<String, String> m = new LinkedHashMap<>();
-        for (Map.Entry<String, LinkedHashSet<String>> e : likes.entrySet()) m.put(e.getKey(), String.join(",", e.getValue()));
-        writeMap(LIKE_FILE, m);
+        writeSets(LIKE_FILE, likes);
     }
 
     // ===================== 닉네임 =====================
@@ -185,6 +204,64 @@ public class ServerStore {
         if (on) s.add(target);
         else s.remove(target);
         saveLikes();
+    }
+
+    // ===================== 친구 (14주차) =====================
+    // 찜은 나 혼자 누르는 것, 친구는 요청을 상대가 수락해야 됨 (서로 친구)
+
+    public synchronized boolean isFriend(String a, String b) {
+        LinkedHashSet<String> s = friends.get(a);
+        return s != null && s.contains(b);
+    }
+
+    // from이 to에게 친구 요청을 보내 놓은 상태인지
+    public synchronized boolean requested(String from, String to) {
+        LinkedHashSet<String> s = requests.get(to);
+        return s != null && s.contains(from);
+    }
+
+    public synchronized List<String> friendsOf(String id) {
+        return new ArrayList<>(friends.getOrDefault(id, new LinkedHashSet<>()));
+    }
+
+    // 나에게 온 요청 (보낸 사람들)
+    public synchronized List<String> requestsTo(String id) {
+        return new ArrayList<>(requests.getOrDefault(id, new LinkedHashSet<>()));
+    }
+
+    // 내가 보낸 요청 (받는 사람들)
+    public synchronized List<String> requestsFrom(String id) {
+        ArrayList<String> r = new ArrayList<>();
+        for (Map.Entry<String, LinkedHashSet<String>> e : requests.entrySet()) if (e.getValue().contains(id)) r.add(e.getKey());
+        return r;
+    }
+
+    public synchronized void addRequest(String from, String to) {
+        requests.computeIfAbsent(to, k -> new LinkedHashSet<>()).add(from);
+        writeSets(REQUEST_FILE, requests);
+    }
+
+    public synchronized void removeRequest(String from, String to) {
+        LinkedHashSet<String> s = requests.get(to);
+        if (s != null) s.remove(from);
+        writeSets(REQUEST_FILE, requests);
+    }
+
+    // 서로 친구로 (양쪽 요청은 지움)
+    public synchronized void makeFriends(String a, String b) {
+        friends.computeIfAbsent(a, k -> new LinkedHashSet<>()).add(b);
+        friends.computeIfAbsent(b, k -> new LinkedHashSet<>()).add(a);
+        removeRequest(a, b);
+        removeRequest(b, a);
+        writeSets(FRIEND_FILE, friends);
+    }
+
+    public synchronized void unfriend(String a, String b) {
+        LinkedHashSet<String> s = friends.get(a);
+        if (s != null) s.remove(b);
+        s = friends.get(b);
+        if (s != null) s.remove(a);
+        writeSets(FRIEND_FILE, friends);
     }
 
     // ===================== 1:1 메시지 =====================

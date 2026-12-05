@@ -2,7 +2,7 @@
 // 앱 화면에서 여러 번 쓰는 작은 부품들 (11주차)
 //   Heart       찜 하트 (누르면 켜고 끔)
 //   ScoreRing   궁합 % 동그라미
-//   NavBar      아래 탭바 (뒤로, 홈, 찜, 채팅, 메뉴)
+//   NavBar      아래 탭바 (홈, 친구, 채팅, 게임, 메뉴). 14주차에 찜 칸을 친구로 바꿈 (찜은 친구 탭 안에)
 //   MemberRow   목록 한 줄 (아바타, 닉네임, 요약, 궁합, 하트)
 //   MemberCard  한 사람 자세히 (랜덤매칭, 프로필 보기)
 
@@ -158,10 +158,12 @@ public class Widgets {
     public static class NavBar extends JPanel {
         private static final long serialVersionUID = 1L;
         // 12주차: "뒤로"는 탭이 아니라 동작이라 화면 왼쪽 위(<)로 옮기고, 그 자리에 게임 탭
-        public static final String[] KEYS = { "home", "likes", "chat", "game", "menu" };
-        private static final String[] NAMES = { "홈", "찜", "채팅", "게임", "메뉴" };
+        // 14주차: 찜 칸 -> 친구 칸 (친구 탭 안에 친구, 찜한 룸메가 같이 나옴)
+        public static final String[] KEYS = { "home", "friends", "chat", "game", "menu" };
+        private static final String[] NAMES = { "홈", "친구", "채팅", "게임", "메뉴" };
         private String active = "home";
         private boolean chatDot = false; // 새 메시지 표시
+        private boolean friendDot = false; // 새 친구 요청 표시
 
         public NavBar(Consumer<String> onTap) {
             setOpaque(false);
@@ -186,6 +188,11 @@ public class Widgets {
             repaint();
         }
 
+        public void setFriendDot(boolean on) {
+            friendDot = on;
+            repaint();
+        }
+
         @Override
         protected void paintComponent(Graphics g) {
             Graphics2D g2 = (Graphics2D) g.create();
@@ -206,7 +213,7 @@ public class Widgets {
                 g2.setFont(UI.font(on ? Font.BOLD : Font.PLAIN, 10.5f));
                 int tw = g2.getFontMetrics().stringWidth(NAMES[i]);
                 g2.drawString(NAMES[i], cx - tw / 2f, 52);
-                if (KEYS[i].equals("chat") && chatDot) {
+                if (KEYS[i].equals("chat") && chatDot || KEYS[i].equals("friends") && friendDot) {
                     g2.setColor(new Color(0xF06292));
                     g2.fillOval((int) cx + 8, (int) cy - 14, 8, 8);
                 }
@@ -239,10 +246,20 @@ public class Widgets {
                     g2.draw(p);
                     break;
                 }
-                case "likes": {
-                    Path2D p = heartPath(x - 9, y - 8, 18);
-                    if (on) g2.fill(p);
-                    else g2.draw(p);
+                case "friends": { // 사람 두 명 (뒤에 작은 사람, 앞에 큰 사람)
+                    java.awt.geom.Ellipse2D back = new java.awt.geom.Ellipse2D.Float(x + 1, y - 9, 8, 8);
+                    java.awt.geom.Arc2D backBody = new java.awt.geom.Arc2D.Float(x - 1, y - 1, 13, 14, 0, 180, java.awt.geom.Arc2D.OPEN);
+                    java.awt.geom.Ellipse2D head = new java.awt.geom.Ellipse2D.Float(x - 9, y - 7, 10, 10);
+                    java.awt.geom.Arc2D body = new java.awt.geom.Arc2D.Float(x - 12, y + 3, 16, 14, 0, 180, java.awt.geom.Arc2D.CHORD);
+                    g2.draw(back);
+                    g2.draw(backBody);
+                    if (on) {
+                        g2.fill(head);
+                        g2.fill(body);
+                    } else {
+                        g2.draw(head);
+                        g2.draw(body);
+                    }
                     break;
                 }
                 case "chat": {

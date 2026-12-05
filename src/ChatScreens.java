@@ -1,6 +1,6 @@
 // ChatScreens.java
 // 채팅 쪽 화면들 (11주차)
-//   ChatList  [1:1 대화] / [단체방] 탭. 1:1은 최근 대화 순, 단체방은 같은 성별 방 목록 + [방 만들기]
+//   ChatList  1:1 대화랑 단체방을 한 목록에 (14주차에 탭 나눈 걸 없앰). 1:1은 최근 대화 순, 그 밑에 같은 성별 단체방 + [방 만들기]
 //   Dm        1:1 대화 (서버에 저장돼서 다시 들어와도 기록이 남음)
 //   Room      단체방 채팅 (11주차1 RoomWindow를 앱 화면으로 옮김)
 // 대화 화면 입력줄 왼쪽 + 버튼: 사진/동영상, 캡쳐, 내 정보 보내기 (1:1, 단체방 둘 다)
@@ -27,7 +27,6 @@ import java.util.Calendar;
 import java.util.Date;
 import java.util.Locale;
 
-import javax.swing.ButtonGroup;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JFileChooser;
@@ -36,7 +35,6 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
-import javax.swing.JToggleButton;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
@@ -519,7 +517,6 @@ public class ChatScreens {
     public static class ChatList extends AppFrame.Screen {
         private static final long serialVersionUID = 1L;
         private final AppFrame app;
-        private final JToggleButton tDm = seg("1:1 대화"), tRoom = seg("단체방");
         private final Screens.RowList list = new Screens.RowList();
         private final JButton make;
         private String dms = "", rooms = "";
@@ -527,18 +524,7 @@ public class ChatScreens {
         public ChatList(AppFrame app) {
             super("chat");
             this.app = app;
-            header("채팅", null);
-            ButtonGroup g = new ButtonGroup();
-            g.add(tDm);
-            g.add(tRoom);
-            tDm.setSelected(true);
-            tDm.setBounds(20, 66, (W - 48) / 2, 36);
-            tRoom.setBounds(28 + (W - 48) / 2, 66, (W - 48) / 2, 36);
-            add(tDm);
-            add(tRoom);
-            tDm.addActionListener(e -> onShow());
-            tRoom.addActionListener(e -> onShow());
-
+            header("채팅", "1:1 대화와 단체방이 같이 보여요");
             make = UI.pill("+ 방 만들기", UI.LAVENDER, Color.WHITE);
             make.setMargin(new Insets(0, 0, 0, 0));
             make.setBounds(W - 130, 22, 110, 32);
@@ -549,26 +535,13 @@ public class ChatScreens {
                 name = name.trim().replace(" ", "_"); // 방 이름은 명령어 칸 하나라 띄어쓰기 대신 _
                 if (!name.isEmpty()) app.send("/ROOM_CREATE " + name);
             });
-            list.scroll.setBounds(10, 112, W - 20, H - 120);
+            list.scroll.setBounds(10, 88, W - 20, H - 96);
             add(list.scroll);
-        }
-
-        private static JToggleButton seg(String text) {
-            JToggleButton b = new JToggleButton(text);
-            b.setFont(UI.font(Font.BOLD, 13f));
-            b.putClientProperty("JButton.buttonType", "roundRect");
-            b.setFocusPainted(false);
-            return b;
-        }
-
-        public void showRooms() {
-            tRoom.setSelected(true);
         }
 
         @Override
         public void onShow() {
-            make.setVisible(tRoom.isSelected());
-            if (tDm.isSelected()) app.send("/DM_LIST"); // 방 목록은 서버가 바뀔 때마다 보내줌
+            app.send("/DM_LIST"); // 방 목록은 서버가 바뀔 때마다 보내줌
             redraw();
         }
 
@@ -582,32 +555,28 @@ public class ChatScreens {
             redraw();
         }
 
+        // 1:1 대화(최근 순) 다음에 단체방. 방은 마지막 대화 시간이 없어서 순서를 섞지 않고 밑에 붙임
         private void redraw() {
             list.clear();
-            if (tDm.isSelected()) {
-                int n = 0;
-                for (String e : dms.split(";")) {
-                    String[] p = e.split(":", 5); // 닉:아바타:시간:종류:내용
-                    if (p.length != 5) continue;
-                    try {
-                        list.add(dmRow(p[0], Integer.parseInt(p[1]), Long.parseLong(p[2]),
-                                preview(p[3], URLDecoder.decode(p[4], StandardCharsets.UTF_8))));
-                        n++;
-                    } catch (IllegalArgumentException ex) {
-                        System.out.println("대화 목록 칸 무시: " + e);
-                    }
-                }
-                if (n == 0) list.empty("<html><center>아직 대화가 없어요<br>마음에 드는 룸메에게 메시지를 보내 보세요</center></html>");
-            } else {
-                int n = 0;
-                for (String e : rooms.split(",")) {
-                    String[] p = e.split(":");
-                    if (p.length != 2) continue;
-                    list.add(roomRow(p[0], p[1]));
+            int n = 0;
+            for (String e : dms.split(";")) {
+                String[] p = e.split(":", 5); // 닉:아바타:시간:종류:내용
+                if (p.length != 5) continue;
+                try {
+                    list.add(dmRow(p[0], Integer.parseInt(p[1]), Long.parseLong(p[2]),
+                            preview(p[3], URLDecoder.decode(p[4], StandardCharsets.UTF_8))));
                     n++;
+                } catch (IllegalArgumentException ex) {
+                    System.out.println("대화 목록 칸 무시: " + e);
                 }
-                if (n == 0) list.empty("<html><center>열린 방이 없어요<br>위의 [+ 방 만들기]로 먼저 열어 보세요</center></html>");
             }
+            for (String e : rooms.split(",")) {
+                String[] p = e.split(":");
+                if (p.length != 2) continue;
+                list.add(roomRow(p[0], p[1]));
+                n++;
+            }
+            if (n == 0) list.empty("<html><center>아직 대화가 없어요<br>룸메에게 메시지를 보내거나 [+ 방 만들기]로 방을 열어 보세요</center></html>");
             list.done();
         }
 
@@ -631,17 +600,45 @@ public class ChatScreens {
             return r;
         }
 
+        // 단체방 줄도 1:1 줄이랑 같은 모양 (프로필 자리에 여러 사람 그림)
         private Row roomRow(String name, String count) {
-            Row r = new Row(62);
+            Row r = new Row(70);
+            JComponent icon = new JComponent() {
+                private static final long serialVersionUID = 1L;
+
+                @Override
+                protected void paintComponent(Graphics g) {
+                    Graphics2D g2 = (Graphics2D) g.create();
+                    Widgets.smooth(g2);
+                    g2.setColor(new Color(0xE4DDFB));
+                    g2.fillOval(0, 0, 46, 46);
+                    // 뒤에 연한 두 명, 앞에 진한 한 명 (앞사람은 흰 테두리로 떼어 보이게)
+                    int[][] people = { { 14, 16, 0 }, { 32, 16, 0 }, { 23, 20, 1 } };
+                    for (int[] q : people) {
+                        java.awt.geom.Area body = new java.awt.geom.Area(new java.awt.geom.Ellipse2D.Float(q[0] - 4.5f, q[1] - 5, 9, 9));
+                        body.add(new java.awt.geom.Area(new java.awt.geom.Arc2D.Float(q[0] - 8, q[1] + 5, 16, 14, 0, 180, java.awt.geom.Arc2D.CHORD)));
+                        if (q[2] == 1) {
+                            g2.setColor(new Color(0xE4DDFB));
+                            g2.setStroke(new BasicStroke(3f));
+                            g2.draw(body);
+                        }
+                        g2.setColor(q[2] == 1 ? UI.LAVENDER : new Color(0xBBAEF3));
+                        g2.fill(body);
+                    }
+                    g2.dispose();
+                }
+            };
+            icon.setBounds(12, 12, 46, 46);
+            r.add(icon);
             JLabel n = UI.title(name, 14f);
-            n.setBounds(20, 12, 220, 22);
+            n.setBounds(70, 12, 180, 22);
             r.add(n);
-            JLabel c = UI.sub(count + "명 참여 중");
-            c.setBounds(20, 34, 200, 18);
+            JLabel c = UI.sub("단체방 / " + count + "명 참여 중");
+            c.setBounds(70, 36, 200, 20);
             r.add(c);
             JButton in = UI.soft("입장");
             in.setMargin(new Insets(0, 0, 0, 0));
-            in.setBounds(W - 60 - 82, 15, 66, 30);
+            in.setBounds(W - 60 - 82, 20, 66, 30);
             r.add(in);
             in.addActionListener(e -> app.room.enter(name));
             return r;

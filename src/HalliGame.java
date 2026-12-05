@@ -6,14 +6,16 @@
 //   내 카드를 다 내면 내 차례는 건너뛰지만 종은 칠 수 있음
 //   펼쳐진 카드 중 같은 과일이 합쳐서 딱 5개면 종을 침
 //     5개가 아닌데 치면(틀림) 친 사람 피 -1
-//     5개일 때 제일 먼저 친 사람은 피 +1, 판의 카드도 가져감. 늦게 쳤거나 못 친 사람은 그대로
-//   피는 점수도 겸함 (13주차 수정): 3방울로 시작, 맞으면 +1, 틀리면 -1, 8방울을 먼저 모으면 이김, 0이면 탈락
-//     판이 정리되면 펼쳐진 카드를 전부 이긴 사람이 가져가서(카드 더미 밑으로) 이긴 사람부터 다시 냄
-//   내는 척(페이크): 1판에 3번까지, 내 차례에만. 손이 나가는 모습만 보이고 카드는 안 나감
-//   피가 0이 되면 탈락(그 사람 맨 위 카드는 판에서 안 보임). 마지막 1명이 남으면 끝
-//   살아 있는 사람 모두 카드가 없고 종을 칠 일도 없으면 끝 (피 많은 순서로 등수)
-//   내 카드가 0장인데 다른 사람이 종을 맞혀 판의 카드를 다 가져가면 나는 더 할 게 없으므로 탈락 (13주차 추가)
+//     5개일 때 제일 먼저 친 사람이 판의 카드를 전부 가져감(카드 더미 밑으로), 그 사람부터 다시 냄. 피는 그대로
+//   피는 목숨 (14주차 수정): 3방울로 시작해서 잘못 칠 때만 -1, 0이면 탈락
+//     (13주차에는 맞히면 +1, 8방울 모으면 이기는 방식이었는데 너무 빨리 끝나서 바꿈)
+//   이기는 법: 끝까지 살아남기 = 종을 맞혀서 다른 사람 카드를 다 가져오기
+//     내 카드가 0장인데 다른 사람이 종을 맞혀 판의 카드를 다 가져가면 나는 더 할 게 없으므로 탈락
 //     (카드 0장이어도 내가 먼저 종을 맞히면 판의 카드를 가져와서 계속할 수 있음)
+//   피가 0이 돼서 탈락하면 그 사람이 들고 있던 카드는 판 가운데로 (다음에 종을 맞힌 사람이 같이 가져감)
+//   내는 척(페이크): 1판에 3번까지, 내 차례에만. 손이 나가는 모습만 보이고 카드는 안 나감
+//   마지막 1명이 남으면 끝
+//   살아 있는 사람 모두 손에 카드가 없고 종을 칠 일도 없으면 판의 카드를 다시 섞어서 남은 사람에게 똑같이 나눔 (서버가 판단)
 // 종이 맞았을 때는 바로 정산하지 않고 잠깐(서버가 정함) 다른 사람이 치는 순서를 모은 뒤 resolve()로 정산
 
 import java.util.ArrayList;
@@ -24,7 +26,7 @@ import java.util.Random;
 
 public class HalliGame {
 
-    public static final int HP = 3, WIN_HP = 8, FAKES = 3, MIN_PLAYERS = 2, MAX_PLAYERS = 4, CARDS = 56;
+    public static final int HP = 3, FAKES = 3, MIN_PLAYERS = 2, MAX_PLAYERS = 4, CARDS = 56;
     public static final String[] FRUITS = { "딸기", "바나나", "라임", "자두" };
     // 진짜 할리갈리 카드 구성: 과일 하나에 1개짜리 5장, 2개 3장, 3개 3장, 4개 2장, 5개 1장
     private static final int[] DECK = { 1, 1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 5 };
@@ -201,6 +203,12 @@ public class HalliGame {
         outOrder.add(n);
         hp.put(n, 0);
         top.remove(n);
+        // 들고 있던 카드는 판 가운데로 (카드 수가 줄지 않게)
+        java.util.ArrayDeque<Card> h = hand.get(n);
+        if (h != null) {
+            table.addAll(h);
+            h.clear();
+        }
         int alive = 0;
         for (String p : players) if (alive(p)) alive++;
         if (alive <= 1) {
@@ -211,13 +219,28 @@ public class HalliGame {
         if (wasTurn && bell == null) nextTurn();
     }
 
-    // 카드가 다 떨어져서 끝냄 (서버가 판단: 더 낼 사람도 없고 종 칠 일도 없음)
-    public void endByCards() {
-        over = true;
-        bell = null;
+    // 다시 나누기 (서버가 판단: 손에 카드가 있는 사람이 없고 종 칠 일도 없음)
+    // 판의 카드를 전부 섞어서 살아 있는 사람에게 한 장씩 돌려 나눔. 나머지가 있으면 앞사람이 한 장 더
+    public void redeal() {
+        List<Card> all = new ArrayList<>(table);
+        table.clear();
+        top.clear();
+        java.util.Collections.shuffle(all, rnd);
+        List<String> live = new ArrayList<>();
+        for (int i = 0; i < players.size(); i++) {
+            String p = players.get((turn + i) % players.size()); // 지금 차례인 사람부터
+            if (alive(p)) live.add(p);
+        }
+        if (live.isEmpty()) return;
+        for (int i = 0; i < all.size(); i++) hand.get(live.get(i % live.size())).add(all.get(i));
+        turn = players.indexOf(live.get(0));
     }
 
-    // 종이 맞은 뒤 모은 순서로 정산. 이긴 사람 피 +1(8방울이면 끝), 판의 카드는 전부 이긴 사람 더미 밑으로, 이긴 사람부터 다시
+    public int tableCards() {
+        return table.size();
+    }
+
+    // 종이 맞은 뒤 모은 순서로 정산. 판의 카드는 전부 이긴 사람 더미 밑으로, 이긴 사람부터 다시 (피는 안 바뀜)
     public Round resolve() {
         Round r = new Round();
         if (bell == null) return r;
@@ -233,8 +256,6 @@ public class HalliGame {
                 eliminate(p);
                 r.noCards.add(p);
             }
-            hp.put(r.winner, hp.get(r.winner) + 1);
-            if (hp.get(r.winner) >= WIN_HP) over = true; // 8방울 모음 -> 이김 (등수는 피 많은 순서라 1등)
         }
         table.clear();
         top.clear();
@@ -253,11 +274,11 @@ public class HalliGame {
         if (bell != null && bell.isEmpty()) bell = null;
     }
 
-    // 등수: 살아남은 사람(피 많은 순서), 그다음은 늦게 탈락한 순서
+    // 등수: 살아남은 사람(카드 많은 순서), 그다음은 늦게 탈락한 순서
     public List<String> ranking() {
         List<String> r = new ArrayList<>();
         for (String p : players) if (alive(p)) r.add(p);
-        r.sort((a, b) -> hp(b) - hp(a));
+        r.sort((a, b) -> cardsLeft(b) - cardsLeft(a));
         for (int i = outOrder.size() - 1; i >= 0; i--) r.add(outOrder.get(i));
         return r;
     }

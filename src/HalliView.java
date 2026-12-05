@@ -59,7 +59,7 @@ public class HalliView extends JPanel implements GameView {
     private final Map<String, Integer> cards = new HashMap<>();         // 아직 안 낸 카드 수
     private final Set<String> out = new HashSet<>();                    // 탈락했거나 나감
     private boolean started;
-    private int maxHp = HalliGame.WIN_HP, myFakes = HalliGame.FAKES; // maxHp: 핏방울 칸 수 (모으면 이기는 수)
+    private int maxHp = HalliGame.HP, myFakes = HalliGame.FAKES; // maxHp: 핏방울 칸 수 (14주차: 처음 피 3방울, 늘지 않음)
     private String current = "", log = "";
     private String endText, endSub = "", endNote = "";
     private boolean outPopup;                                           // 내가 탈락: [나가기] [더 구경하기]
@@ -110,6 +110,7 @@ public class HalliView extends JPanel implements GameView {
         flipBtn.addActionListener(e -> app.send("/HG_FLIP"));
         fakeBtn.addActionListener(e -> app.send("/HG_FAKE"));
         closeBtn.addActionListener(e -> {
+            Sound.stop("fanfare"); // 1등 안내를 닫고 나오면 빵빠레도 끝 (14주차)
             endText = null;
             started = false;
             gid = null;
@@ -250,7 +251,7 @@ public class HalliView extends JPanel implements GameView {
         if (gid == null || !gid.equals(id)) return; // 예전 게임 메시지
         String[] a = rest.split(" ");
         switch (cmd) {
-            case "/HG_START": // 순서 피 페이크수 목표피
+            case "/HG_START": // 순서 피 페이크수 피칸수
                 started = true;
                 endText = null;
                 outPopup = false;
@@ -284,7 +285,7 @@ public class HalliView extends JPanel implements GameView {
                 break;
             case "/HG_TURN": // 이름 초 (이름이 - 면 아무도 낼 카드가 없음, 종만 칠 수 있음)
                 if (!a[0].equals(current) && a[0].equals(me)) Sound.play("turn");
-                if (a[0].equals("-") && !current.equals("-")) log = "모두 카드를 다 냈어요. 5개면 종! 아니면 곧 끝나요";
+                if (a[0].equals("-") && !current.equals("-")) log = "모두 카드를 다 냈어요. 5개면 종! 아니면 다시 섞어서 나눠요";
                 current = a[0];
                 seconds = Integer.parseInt(a[1]);
                 tick.restart();
@@ -298,6 +299,11 @@ public class HalliView extends JPanel implements GameView {
                 Sound.play("card");
                 break;
             }
+            case "/HG_SHUFFLE": // 판의 카드를 섞어서 다시 나눔 (14주차). 바로 뒤에 /HG_BOARD로 장수가 옴
+                top.clear();
+                log = "판의 카드를 다시 섞어서 나눠 줬어요";
+                Sound.play("card");
+                break;
             case "/HG_FAKE": // 이름 (손만 움찔)
                 animate(new Anim("fake", a[0]));
                 break;
@@ -328,8 +334,7 @@ public class HalliView extends JPanel implements GameView {
                 List<String> losers = a[1].equals("-") ? new ArrayList<>() : Arrays.asList(a[1].split(","));
                 for (String l : losers) animate(new Anim("hurt", l));
                 if (losers.contains(me)) Sound.play("capture");
-                animate(new Anim("heal", a[0]));
-                log = show(a[0]) + (a[0].equals(me) ? "가" : "님이") + " 먼저 쳤어요! 피 +1, 카드도 가져가요";
+                log = show(a[0]) + (a[0].equals(me) ? "가" : "님이") + " 먼저 쳤어요! 판의 카드를 다 가져가요";
                 break;
             }
             case "/HG_OUT": { // 이름 이유(피, 카드, 나감)
@@ -338,7 +343,7 @@ public class HalliView extends JPanel implements GameView {
                 cards.remove(a[0]);
                 String why = a.length > 1 ? a[1] : "피";
                 if (a[0].equals(me)) outWhy = why; // 내 탈락 이유만 (남이 탈락해도 내 팝업 글은 그대로)
-                String w = why.equals("카드") ? "카드를 다 잃어서 탈락" : why.equals("나감") ? "나갔어요" : "피를 다 흘려서 탈락";
+                String w = why.equals("카드") ? "카드를 다 잃어서 탈락" : why.equals("나감") ? "나갔어요" : "피를 다 흘려서 탈락, 카드는 판으로";
                 log = (a[0].equals(me) ? "나는 " : show(a[0]) + "님 ") + w;
                 if (a[0].equals(me) && !why.equals("나감")) outPopup = true;
                 if (a[0].equals(me) && why.equals("카드")) Sound.play("nak");
@@ -359,8 +364,8 @@ public class HalliView extends JPanel implements GameView {
                     StringBuilder sb = new StringBuilder();
                     for (int i = 0; i < r.length && i < 4; i++) sb.append(i > 0 ? "  /  " : "").append(i + 1).append("등 ").append(show(r[i]));
                     endSub = sb.toString();
-                    endNote = a[1].equals("카드소진") ? "카드가 다 떨어져서 끝" : a[1].equals("목표") ? r[0].equals(me) ? "피 " + maxHp + "방울을 먼저 모았어요" : show(r[0]) + "님이 피 " + maxHp + "방울을 먼저 모았어요" : "";
-                    if (mine == 0) Sound.play("rank");
+                    endNote = a[1].equals("생존") ? r[0].equals(me) ? "다른 사람 카드를 다 가져왔어요" : show(r[0]) + "님이 끝까지 살아남았어요" : "";
+                    if (mine == 0) Sound.play("fanfare"); // 1등은 빵빠레 (14주차)
                 }
                 break;
             default:

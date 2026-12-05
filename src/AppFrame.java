@@ -1,7 +1,7 @@
 // AppFrame.java
 // 앱 창 하나에 화면을 갈아 끼우는 방식 (11주차, 프로토타입 영상처럼 폰 앱 모양으로)
 //   위: 지금 화면 (로그인, 프로필 설정, 홈(룸메 둘러보기), 프로필, 찜, 채팅, 1:1 대화, 단체방, 메뉴)
-//   아래: 탭바 (뒤로, 홈, 찜, 채팅, 메뉴)
+//   아래: 탭바 (홈, 친구, 채팅, 게임, 메뉴). 14주차에 찜 -> 친구
 // 10주차 대기실 창(RoommateClientView)이랑 방 창(RoomWindow)은 이 창 안의 화면으로 들어옴
 //
 // 서버 메시지는 ListenNetwork 스레드가 읽어서 onMessage로 넘김
@@ -44,7 +44,7 @@ public class AppFrame extends JFrame {
     // 화면 하나. 보일 때마다 onShow가 불림
     public static class Screen extends JPanel {
         private static final long serialVersionUID = 1L;
-        public final String tab; // 탭바에서 켜질 칸 (home, likes, chat, menu)
+        public final String tab; // 탭바에서 켜질 칸 (home, friends, chat, game, menu)
 
         public Screen(String tab) {
             this.tab = tab;
@@ -118,7 +118,7 @@ public class AppFrame extends JFrame {
     final SetupScreen setup;
     final Screens.Browse browse;
     final Screens.Detail detail;
-    final Screens.Likes likes;
+    final Screens.Friends friends; // 14주차 찜 탭 -> 친구 탭
     final ChatScreens.ChatList chatList;
     final ChatScreens.Dm dm;
     final ChatScreens.Room room;
@@ -162,7 +162,7 @@ public class AppFrame extends JFrame {
         setup = add(new SetupScreen(this), "setup");
         browse = add(new Screens.Browse(this), "home"); // 홈 = 룸메 둘러보기
         detail = add(new Screens.Detail(this), "detail");
-        likes = add(new Screens.Likes(this), "likes");
+        friends = add(new Screens.Friends(this), "friends");
         chatList = add(new ChatScreens.ChatList(this), "chat");
         dm = add(new ChatScreens.Dm(this), "dm");
         room = add(new ChatScreens.Room(this), "room");
@@ -232,11 +232,12 @@ public class AppFrame extends JFrame {
         s.setVisible(true);
         nav.setActive(s.tab);
         if (key.equals("chat")) nav.setChatDot(false);
+        if (key.equals("friends")) nav.setFriendDot(false);
         s.onShow();
         root.repaint();
     }
 
-    // 탭바: 홈, 찜, 채팅, 게임, 메뉴는 뒤로가기 목록을 비우고 이동
+    // 탭바: 홈, 친구, 채팅, 게임, 메뉴는 뒤로가기 목록을 비우고 이동
     // (뒤로는 12주차부터 화면 왼쪽 위 < 버튼. 탭 첫 화면에는 없고 안으로 들어간 화면에만 있음)
     private void onTab(String key) {
         back.clear();
@@ -442,6 +443,7 @@ public class AppFrame extends JFrame {
                     if (first) {
                         back.clear();
                         go("home", false);
+                        send("/FRIENDS"); // 들어오기 전에 받은 친구 요청이 있으면 탭바에 점
                         toast(myNick + "님 반가워요!");
                     } else if ("setup".equals(current)) {
                         goBack();
@@ -457,11 +459,40 @@ public class AppFrame extends JFrame {
                     boolean on = a[1].equals("1");
                     browse.liked(a[0], on);
                     detail.liked(a[0], on);
-                    likes.liked(a[0], on);
+                    friends.liked(a[0], on);
                     toast(on ? a[0] + "님을 찜했어요" : "찜을 풀었어요");
                     break;
                 }
-                case "/LIKES_LIST": likes.setList(Member.parseList(rest)); break;
+                case "/LIKES_LIST": friends.setLikes(Member.parseList(rest)); break;
+                // ---- 친구 (14주차) ----
+                case "/FRIENDS_LIST": friends.setFriends(Member.parseList(rest)); break;
+                case "/FRIEND_RECV_LIST":
+                    friends.setReceived(Member.parseList(rest));
+                    nav.setFriendDot(friends.received() > 0 && !"friends".equals(current));
+                    break;
+                case "/FRIEND_SENT_LIST": friends.setSent(Member.parseList(rest)); break;
+                case "/FRIEND_OK": { // 종류 닉
+                    String[] a = rest.split(" ");
+                    switch (a[0]) {
+                        case "요청": toast(a[1] + "님에게 친구 요청을 보냈어요"); break;
+                        case "수락": toast(a[1] + "님과 친구가 됐어요"); break;
+                        case "거절": toast("친구 요청을 거절했어요"); break;
+                        case "취소": toast("친구 요청을 취소했어요"); break;
+                        case "삭제": toast(a[1] + "님과 친구를 끊었어요"); break;
+                    }
+                    detail.reload(a[1]);
+                    if ("friends".equals(current)) friends.reload();
+                    break;
+                }
+                case "/FRIEND_NOTICE": { // 종류 닉 (상대가 한 일)
+                    String[] a = rest.split(" ");
+                    if (a[0].equals("요청")) toast(a[1] + "님이 친구 요청을 보냈어요");
+                    else if (a[0].equals("수락")) toast(a[1] + "님과 친구가 됐어요");
+                    detail.reload(a[1]);
+                    send("/FRIENDS"); // 받은 요청 표시(탭바 점)도 같이 갱신
+                    if ("friends".equals(current)) send("/LIKES");
+                    break;
+                }
                 case "/DM": {
                     // 보낸닉 받는닉 시간 종류 내용
                     String[] a = rest.split(" ", 5);
@@ -575,7 +606,10 @@ public class AppFrame extends JFrame {
             case "인원초과": return "4명까지만 같이 할 수 있어요";
             case "방장아님": return "방장만 할 수 있어요";
             case "참가안함": return "참가한 사람만 할 수 있어요";
-            case "친구아님": return "찜했거나 1:1 대화한 사람만 초대할 수 있어요";
+            case "친구아님": return "친구 탭에서 친구가 된 사람만 할 수 있어요";
+            case "이미친구": return "이미 친구예요";
+            case "이미요청": return "이미 친구 요청을 보냈어요";
+            case "요청없음": return "친구 요청이 없어요";
             case "매칭중": return "매칭 중에는 할 수 없어요";
             case "매칭안함": return "매칭 중이 아니에요";
             case "이미초대": return "이미 초대한 사람이에요";
