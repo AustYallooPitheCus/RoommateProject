@@ -29,8 +29,9 @@ public class Profile {
         { "더위 탐", "추위 탐", "온도 무던" },
     };
     public static final String[] GRADES = { "1학년", "2학년", "3학년", "4학년", "5학년", "6학년" };
-    public static final String[] DEPTS = { "공학 계열", "IT/컴퓨터 계열", "인문 계열", "사회과학 계열",
-                                           "경영/경제 계열", "디자인/예술 계열", "자연과학 계열", "기타" };
+    // 14주차: 선택지에서 "계열"은 뺌 (저장은 번호라 예전 프로필도 그대로 읽힘)
+    public static final String[] DEPTS = { "공학", "IT/컴퓨터", "인문", "사회과학",
+                                           "경영/경제", "디자인/예술", "자연과학", "기타" };
     public static final int AVATAR_COUNT = 8;
 
     // 궁합 계산할 때 항목별 비중 (합 100). 흡연, 청결을 조금 더 무겁게
@@ -122,6 +123,14 @@ public class Profile {
         for (int k = 0; k < 4; k++) if (a.mbti.charAt(k) == b.mbti.charAt(k)) same++;
         total += MBTI_WEIGHT * same / 4.0;
         return (int) Math.round(total);
+    }
+
+    // 14주차 프로필 비교 화면: i번 항목이 "맞는지" (초록/빨강 표시용)
+    // 같은 답이면 맞음. 냉난방은 한쪽이 상관없음이어도 맞음 (궁합 계산에서도 3/4를 줌)
+    public static boolean matches(Profile a, Profile b, int i) {
+        int x = a.answers[i], y = b.answers[i];
+        if (x == y) return true;
+        return i == 5 && (x == 2 || y == 2);
     }
 
     // 화면용: "아침형 / 비흡연 / 깔끔"

@@ -16,7 +16,7 @@ public class MemberHandler implements CommandHandler {
 
     @Override
     public String[] commands() {
-        return new String[] { "/BROWSE", "/USER", "/LIKE", "/LIKES", "/PROFILE_EDIT" };
+        return new String[] { "/BROWSE", "/USER", "/LIKE", "/LIKES", "/PROFILE_EDIT", "/SCHOOL_MATCH" };
     }
 
     @Override
@@ -27,6 +27,11 @@ public class MemberHandler implements CommandHandler {
                 case "/USER":         u.WriteOne("/USER_INFO " + entry(u, memberByNick(u, args.length > 1 ? args[1] : ""))); break;
                 case "/LIKE":         like(u, args); break;
                 case "/LIKES":        likes(u); break;
+                case "/SCHOOL_MATCH": // 14주차: /SCHOOL_MATCH 1(같은 학교끼리만) | 0(다른 학교와도)
+                    if (args.length != 2) throw new JoinException("형식오류");
+                    store.setSameSchoolOnly(u.account().id, args[1].equals("1"));
+                    u.WriteOne("/SCHOOL_MATCH " + (store.sameSchoolOnly(u.account().id) ? 1 : 0));
+                    break;
                 case "/PROFILE_EDIT": profileEdit(u, args); break;
             }
         } catch (JoinException e) {
@@ -74,13 +79,18 @@ public class MemberHandler implements CommandHandler {
 
     // ===================== 목록 =====================
 
-    // 목록 한 칸: 닉네임:프로필(비공개 항목은 -1, 학번 없음):궁합%:찜했는지:친구상태
+    // 목록 한 칸: 닉네임:프로필(비공개 항목은 -1, 학번 없음):궁합%:찜했는지:친구상태:학교
     // 친구상태 (14주차): 0 아무것도, 1 내가 요청 보냄, 2 나한테 요청 옴, 3 친구
     private String entry(UserService u, String id) {
         Profile other = store.getProfile(id);
         int score = Profile.score(store.getProfile(u.account().id), other);
         return store.getNick(id) + ":" + other.encodePublic() + ":" + score + ":"
-                + (store.isLiked(u.account().id, id) ? 1 : 0) + ":" + friendState(u.account().id, id);
+                + (store.isLiked(u.account().id, id) ? 1 : 0) + ":" + friendState(u.account().id, id) + ":" + schoolOf(id);
+    }
+
+    private static String schoolOf(String id) {
+        AccountDB.Account a = AccountDB.find(id);
+        return a == null ? "-" : a.school;
     }
 
     private int friendState(String me, String id) {

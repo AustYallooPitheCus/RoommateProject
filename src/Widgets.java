@@ -221,20 +221,40 @@ public class Widgets {
             g2.dispose();
         }
 
+        // 선택된 탭 아이콘 안쪽 색 (선보다 옅은 보라)
+        private static final Color FILL = new Color(0xDDD6FE);
+
+        // 선택된 탭이면 모양 안쪽을 옅은 보라로 채우고, 선은 그대로 진한 보라로 위에 그림
+        private void fillDraw(Graphics2D g2, java.awt.Shape fillShape, java.awt.Shape line, boolean on) {
+            if (on) {
+                Color keep = g2.getColor();
+                g2.setColor(FILL);
+                g2.fill(fillShape);
+                g2.setColor(keep);
+            }
+            g2.draw(line);
+        }
+
+        private void fillDraw(Graphics2D g2, java.awt.Shape s, boolean on) {
+            fillDraw(g2, s, s, on);
+        }
+
         private void drawIcon(Graphics2D g2, String key, float x, float y, boolean on) {
             switch (key) {
                 case "game": { // 주사위
-                    RoundRectangle2D r = new RoundRectangle2D.Float(x - 9, y - 9, 18, 18, 6, 6);
-                    if (on) g2.fill(r);
-                    else g2.draw(r);
-                    Color keep = g2.getColor(); // 아래 글자 색은 그대로 두려고 기억
-                    g2.setColor(on ? Color.WHITE : keep);
+                    fillDraw(g2, new RoundRectangle2D.Float(x - 9, y - 9, 18, 18, 6, 6), on);
                     for (float[] d : new float[][] { { -4, -4 }, { 4, 4 }, { 0, 0 } })
                         g2.fill(new java.awt.geom.Ellipse2D.Float(x + d[0] - 1.7f, y + d[1] - 1.7f, 3.4f, 3.4f));
-                    g2.setColor(keep);
                     break;
                 }
                 case "home": {
+                    Path2D body = new Path2D.Float(); // 채울 집 모양 (지붕 + 벽)
+                    body.moveTo(x, y - 9);
+                    body.lineTo(x + 6, y - 3.7f);
+                    body.lineTo(x + 6, y + 8);
+                    body.lineTo(x - 6, y + 8);
+                    body.lineTo(x - 6, y - 3.7f);
+                    body.closePath();
                     Path2D p = new Path2D.Float();
                     p.moveTo(x - 9, y - 1);
                     p.lineTo(x, y - 9);
@@ -243,36 +263,40 @@ public class Widgets {
                     p.lineTo(x - 6, y + 8);
                     p.lineTo(x + 6, y + 8);
                     p.lineTo(x + 6, y - 3);
-                    g2.draw(p);
+                    fillDraw(g2, body, p, on);
                     break;
                 }
-                case "friends": { // 사람 두 명 (뒤에 작은 사람, 앞에 큰 사람)
+                case "friends": { // 사람 두 명 (뒤에 작은 사람, 앞에 큰 사람). 뒤 사람부터 그려야 앞 사람이 위로 옴
                     java.awt.geom.Ellipse2D back = new java.awt.geom.Ellipse2D.Float(x + 1, y - 9, 8, 8);
                     java.awt.geom.Arc2D backBody = new java.awt.geom.Arc2D.Float(x - 1, y - 1, 13, 14, 0, 180, java.awt.geom.Arc2D.OPEN);
+                    java.awt.geom.Arc2D backFill = new java.awt.geom.Arc2D.Float(x - 1, y - 1, 13, 14, 0, 180, java.awt.geom.Arc2D.CHORD);
                     java.awt.geom.Ellipse2D head = new java.awt.geom.Ellipse2D.Float(x - 9, y - 7, 10, 10);
                     java.awt.geom.Arc2D body = new java.awt.geom.Arc2D.Float(x - 12, y + 3, 16, 14, 0, 180, java.awt.geom.Arc2D.CHORD);
-                    g2.draw(back);
-                    g2.draw(backBody);
-                    if (on) {
-                        g2.fill(head);
-                        g2.fill(body);
-                    } else {
-                        g2.draw(head);
-                        g2.draw(body);
-                    }
+                    fillDraw(g2, back, on);
+                    fillDraw(g2, backFill, backBody, on);
+                    fillDraw(g2, body, on);
+                    fillDraw(g2, head, on);
                     break;
                 }
                 case "chat": {
-                    RoundRectangle2D r = new RoundRectangle2D.Float(x - 10, y - 8, 20, 14, 8, 8);
-                    g2.draw(r);
                     Path2D t = new Path2D.Float();
                     t.moveTo(x - 4, y + 6);
                     t.lineTo(x - 7, y + 10);
                     t.lineTo(x + 1, y + 6);
-                    g2.draw(t);
+                    java.awt.geom.Area bubble = new java.awt.geom.Area(new RoundRectangle2D.Float(x - 10, y - 8, 20, 14, 8, 8));
+                    Path2D tail = new Path2D.Float(t);
+                    tail.closePath();
+                    bubble.add(new java.awt.geom.Area(tail));
+                    fillDraw(g2, bubble, on); // 말풍선 + 꼬리를 한 모양으로 합쳐서 선도 이어지게
                     break;
                 }
-                default: { // menu
+                default: { // menu: 줄 세 개라 채울 안쪽이 없어서 뒤에 옅은 보라 네모를 깔아줌
+                    if (on) {
+                        Color keep = g2.getColor();
+                        g2.setColor(FILL);
+                        g2.fill(new RoundRectangle2D.Float(x - 13, y - 11, 26, 22, 8, 8));
+                        g2.setColor(keep);
+                    }
                     for (int k = -1; k <= 1; k++) g2.draw(new java.awt.geom.Line2D.Float(x - 9, y + k * 6, x + 9, y + k * 6));
                 }
             }
@@ -336,44 +360,157 @@ public class Widgets {
     // ===================== 한 사람 자세히 =====================
     public static class MemberCard extends JPanel {
         private static final long serialVersionUID = 1L;
+        // 14주차: 항목마다 상대 / 나를 나란히 놓고 맞으면 초록, 다르면 빨강
+        // 칸이 좁아서 비교용 짧은 말을 따로 둠 (항목 이름이 왼쪽에 있으니 "코골이" 같은 말은 뺌)
+        private static final String[][] COMPARE = {
+            { "아침형", "저녁형" },
+            { "비흡연", "냄새 OK", "흡연" },
+            { "깔끔", "적당", "자유" },
+            { "없음", "가끔", "심함" },
+            { "예민", "보통", "무던" },
+            { "더위 탐", "추위 탐", "무던" },
+        };
+        static final Color GOOD = new Color(0x2E9E7A), GOOD_BG = new Color(0xDDF4EA);
+        static final Color BAD = new Color(0xD9486A), BAD_BG = new Color(0xFCE3E9);
+        private static final int COL_OTHER = 104, COL_ME = 222, COL_W = 100; // 상대, 나 칸
+        static final int RESULT_Y = 382; // 맨 아래 궁합 줄 (MBTI 밑에 선 긋고 총 결과)
+
         private final Avatar avatar = new Avatar(0, 84);
         private final JLabel nick = UI.title("", 20f);
         private final JLabel info = UI.sub("");
-        private final ScoreRing ring = new ScoreRing(84);
-        private final JLabel[] values = new JLabel[7];
+        private final ScoreBar bar = new ScoreBar();
+        private final JLabel scoreTitle = UI.title("궁합", 14f), scoreText = UI.title("", 18f);
+        private final Chip[] other = new Chip[7], mine = new Chip[7];
+        private final JLabel hOther = UI.sub("상대"), hMe = UI.sub("나");
+
+        // 둥근 칸에 글자 (배경색은 맞음/다름에 따라)
+        static class Chip extends JLabel {
+            private static final long serialVersionUID = 1L;
+            Color bg;
+
+            Chip() {
+                setHorizontalAlignment(CENTER);
+                setFont(UI.font(Font.BOLD, 12.5f));
+            }
+
+            void set(String text, boolean ok) {
+                setText(text);
+                setForeground(ok ? GOOD : BAD);
+                bg = ok ? GOOD_BG : BAD_BG;
+                repaint();
+            }
+
+            @Override
+            protected void paintComponent(Graphics g) {
+                if (bg != null) {
+                    Graphics2D g2 = (Graphics2D) g.create();
+                    smooth(g2);
+                    g2.setColor(bg);
+                    g2.fillRoundRect(0, 0, getWidth(), getHeight(), getHeight(), getHeight());
+                    g2.dispose();
+                }
+                super.paintComponent(g);
+            }
+        }
+
+        // 궁합 막대 (궁합 원이랑 같은 분홍 -> 보라)
+        static class ScoreBar extends JComponent {
+            private static final long serialVersionUID = 1L;
+            int score;
+
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                smooth(g2);
+                int w = getWidth(), h = getHeight();
+                g2.setColor(new Color(0xEAE6FA));
+                g2.fillRoundRect(0, 0, w, h, h, h);
+                int fw = Math.round(w * Math.max(0, Math.min(100, score)) / 100f);
+                if (fw > 0) {
+                    g2.setPaint(new GradientPaint(0, 0, UI.PINK, w, 0, UI.LAVENDER));
+                    g2.fillRoundRect(0, 0, Math.max(fw, h), h, h, h);
+                }
+                g2.dispose();
+            }
+        }
 
         public MemberCard() {
             setOpaque(false);
             setLayout(null);
             avatar.setLocation(24, 22);
             add(avatar);
-            nick.setBounds(122, 30, 130, 28);
+            nick.setBounds(122, 30, 176, 28); // 오른쪽 위는 찜 하트 자리 (Screens.Detail에서 올림)
             add(nick);
-            info.setBounds(122, 60, 140, 40);
+            info.setBounds(122, 60, 176, 40);
             add(info);
-            ring.setLocation(244, 22);
-            add(ring);
+            // 14주차: 궁합은 항목 비교 맨 아래에 총 결과로 (막대 + %)
+            scoreTitle.setBounds(26, RESULT_Y, 60, 26);
+            add(scoreTitle);
+            bar.setBounds(COL_OTHER, RESULT_Y + 8, COL_ME + COL_W - COL_OTHER - 58, 10);
+            add(bar);
+            scoreText.setHorizontalAlignment(SwingConstants.RIGHT);
+            scoreText.setBounds(COL_ME + COL_W - 56, RESULT_Y, 56, 26);
+            add(scoreText);
+            for (JLabel h : new JLabel[] { hOther, hMe }) {
+                h.setFont(UI.font(Font.BOLD, 11.5f));
+                h.setHorizontalAlignment(SwingConstants.CENTER);
+                add(h);
+            }
+            hOther.setBounds(COL_OTHER, 126, COL_W, 18);
+            hMe.setBounds(COL_ME, 126, COL_W, 18);
             String[] labels = { "생활패턴", "흡연", "청결", "코골이", "잠귀", "냉난방", "MBTI" };
             for (int i = 0; i < 7; i++) {
+                int y = 150 + i * 30;
                 JLabel l = UI.sub(labels[i]);
-                l.setBounds(30, 128 + i * 32, 80, 24);
+                l.setBounds(26, y, 66, 24);
                 add(l);
-                values[i] = new JLabel("");
-                values[i].setFont(UI.font(Font.BOLD, 13f));
-                values[i].setForeground(UI.TEXT);
-                values[i].setBounds(120, 128 + i * 32, 210, 24);
-                add(values[i]);
+                other[i] = new Chip();
+                other[i].setBounds(COL_OTHER, y + 1, COL_W, 22);
+                add(other[i]);
+                mine[i] = new Chip();
+                mine[i].setBounds(COL_ME, y + 1, COL_W, 22);
+                add(mine[i]);
             }
         }
 
-        public void show(String nickName, Profile p, int score) {
+        // me가 null이면(내 프로필을 아직 못 받음) 상대 것만, 색 없이
+        public void show(String nickName, Profile p, Profile me, int score) {
             avatar.setIndex(p.avatar);
             nick.setText(nickName);
             info.setText("<html>" + p.gradeDept().replace(" / ", "<br>") + "</html>");
-            ring.setScore(score);
-            ring.setVisible(score >= 0);
-            for (int i = 0; i < 6; i++) values[i].setText(Profile.OPTIONS[i][p.answers[i]]);
-            values[6].setText(p.mbti);
+            bar.score = score;
+            bar.repaint();
+            scoreText.setText(score + "%");
+            for (JComponent c : new JComponent[] { bar, scoreTitle, scoreText }) c.setVisible(score >= 0);
+            boolean cmp = me != null;
+            hOther.setVisible(cmp);
+            hMe.setVisible(cmp);
+            for (int i = 0; i < 6; i++) {
+                boolean ok = cmp && Profile.matches(p, me, i);
+                other[i].set(COMPARE[i][p.answers[i]], ok);
+                if (cmp) mine[i].set(COMPARE[i][me.answers[i]], ok);
+                if (!cmp) other[i].bg = null;
+                other[i].setForeground(cmp ? other[i].getForeground() : UI.TEXT);
+                mine[i].setVisible(cmp);
+            }
+            // MBTI는 글자마다 따로 색칠 (같은 글자 초록, 다른 글자 빨강)
+            if (cmp) {
+                StringBuilder a = new StringBuilder("<html>"), b = new StringBuilder("<html>");
+                for (int k = 0; k < 4; k++) {
+                    boolean ok = p.mbti.charAt(k) == me.mbti.charAt(k);
+                    String col = ok ? "#2E9E7A" : "#D9486A";
+                    a.append("<font color='").append(col).append("'>").append(p.mbti.charAt(k)).append("</font>");
+                    b.append("<font color='").append(col).append("'>").append(me.mbti.charAt(k)).append("</font>");
+                }
+                other[6].set(a + "</html>", true);
+                mine[6].set(b + "</html>", true);
+                other[6].bg = mine[6].bg = new Color(0xF1EEFB); // 글자마다 색이 달라서 칸은 연보라
+            } else {
+                other[6].set(p.mbti, true);
+                other[6].bg = null;
+                other[6].setForeground(UI.TEXT);
+            }
+            mine[6].setVisible(cmp);
         }
 
         @Override
@@ -385,6 +522,7 @@ public class Widgets {
             g2.fill(new RoundRectangle2D.Float(0, 0, w - 1, h - 1, 26, 26));
             g2.setColor(new Color(0xEDE9FA));
             g2.drawLine(24, 116, w - 24, 116);
+            g2.drawLine(24, RESULT_Y - 14, w - 24, RESULT_Y - 14); // MBTI랑 궁합 사이
             g2.setColor(new Color(255, 255, 255, 235));
             g2.setStroke(new BasicStroke(1.3f));
             g2.draw(new RoundRectangle2D.Float(0.5f, 0.5f, w - 2, h - 2, 26, 26));

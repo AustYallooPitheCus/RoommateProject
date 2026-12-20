@@ -2,7 +2,12 @@
 // 미니게임 같이 할 사람 모으기 (13주차). 윷놀이에서 쓰던 파티, 친구 초대, 랜덤 매칭을 할리갈리도 같이 쓰려고 따로 뺌
 //   명령 이름 앞부분(접두어)만 게임마다 다름: 윷놀이 /YUT_, 할리갈리 /HG_
 //   /X_FRIENDS                     초대할 수 있는 친구 목록 (서로 친구인 사람, 접속 중, 같은 성별)
+// 14주차: 랜덤 매칭은 학교 설정도 봄 (메뉴 > 환경설정, ServerStore.sameSchoolOnly)
+//   "같은 학교끼리만"인 파티는 같은 학교 파티하고만 한 자리에 묶임. 둘 다 "다른 학교와도"면 학교 상관없음
+//   파티는 방장 기준 (방장의 학교, 방장의 설정). 친구 초대는 학교 상관없음
 //   /X_INVITE 닉                   친구 초대 (파티가 없으면 내가 방장인 파티를 새로 만듦)
+//                                    14주차: 매칭 중에도 초대 가능. 친구가 수락하면 매칭을 이어가면서 자리를 다시 짬
+//                                    (나 + 친구 + 랜덤 1~2명처럼 섞여서 시작할 수 있음)
 //   /X_ACCEPT 방장닉, /X_DECLINE 방장닉
 //   /X_PARTY_LEAVE                 파티에서 나가기
 //   /X_QUEUE                       (방장) 랜덤 매칭 시작. 대기열을 최대 인원짜리 자리로 나눠 담음
@@ -146,7 +151,8 @@ public class Matchmaker {
     private boolean busy(UserService u) {
         if (inGame.test(u) || ctx.busyElsewhere(u, this)) return true;
         Party p = parties.get(u);
-        return p != null && (p.queued || p.members.size() > 1 || !p.pending.isEmpty());
+        // 14주차: 혼자 매칭 중인 친구는 초대할 수 있음 (수락하면 혼자 하던 매칭은 빠지고 우리 파티로)
+        return p != null && (p.members.size() > 1 || !p.pending.isEmpty());
     }
 
     // 닉:가능|바쁨|초대중,...
@@ -189,7 +195,6 @@ public class Matchmaker {
         if (!isFriend(u, target)) throw new MatchException("친구아님");
         Party p = myParty(u);
         if (p.leader != u) throw new MatchException("방장아님");
-        if (p.queued) throw new MatchException("매칭중");
         if (p.members.contains(target) || p.pending.contains(target)) throw new MatchException("이미초대");
         if (busy(target)) throw new MatchException("상대바쁨");
         if (p.members.size() + p.pending.size() >= max) throw new MatchException("인원초과");
@@ -209,10 +214,14 @@ public class Matchmaker {
         checkFree(u);
         Party p = invitedBy(u, leaderNick);
         p.pending.remove(u);
-        if (parties.get(u) != null) leaveParty(u); // 혼자 만들어 둔 파티가 있었으면 정리하고 넘어감
+        if (parties.get(u) != null) leaveParty(u); // 혼자 만들어 둔 파티가 있었으면 정리하고 넘어감 (혼자 매칭 중이었으면 그것도 취소)
         p.members.add(u);
         parties.put(u, p);
         partyState(p);
+        if (p.queued) { // 14주차: 매칭 중인 파티에 들어옴 -> 늘어난 인원으로 자리를 다시 짜고 매칭 계속
+            ctx.log(label + " 매칭 중 합류 " + u.nick() + " -> " + p.leader.nick() + " 파티 (" + p.members.size() + "명)");
+            match(p.leader.gender());
+        }
     }
 
     private void decline(UserService u, String leaderNick) throws MatchException {
@@ -255,8 +264,7 @@ public class Matchmaker {
         Party p = myParty(u);
         if (p.leader != u) throw new MatchException("방장아님");
         if (p.queued) throw new MatchException("매칭중");
-        for (UserService inv : p.pending) inv.WriteOne(prefix + "INVITE_GONE " + u.nick()); // 답 안 한 초대는 취소
-        p.pending.clear();
+        // 14주차: 답 안 한 초대는 그대로 둠 (매칭하면서 기다리다가 수락하면 합류)
         p.queued = true;
         queue.add(p);
         partyState(p);
@@ -310,7 +318,7 @@ public class Matchmaker {
             int n = p.members.size();
             int at = -1;
             for (int b = 0; b < bins.size(); b++) {
-                if (size.get(b) + n <= max) {
+                if (size.get(b) + n <= max && fits(bins.get(b), p.leader)) {
                     at = b;
                     break;
                 }
@@ -324,6 +332,22 @@ public class Matchmaker {
             size.set(at, size.get(at) + n);
         }
         return bins;
+    }
+
+    // 이 자리(bin)에 leader의 파티가 들어갈 수 있는지 (학교 설정)
+    private boolean fits(List<Party> bin, UserService leader) {
+        for (Party q : bin) if (!sameSchoolOk(q.leader, leader)) return false;
+        return true;
+    }
+
+    // 둘 다 "다른 학교와도"면 아무나, 한쪽이라도 "같은 학교끼리만"이면 학교가 같아야 함
+    private boolean sameSchoolOk(UserService a, UserService b) {
+        if (a.school().equals(b.school())) return true;
+        return !onlySameSchool(a) && !onlySameSchool(b);
+    }
+
+    private boolean onlySameSchool(UserService u) {
+        return u.account() != null && ctx.store.sameSchoolOnly(u.account().id);
     }
 
     private static int count(List<Party> bin) {
@@ -395,15 +419,15 @@ public class Matchmaker {
             if (!w.gender().equals(gender) || inGame.test(w)) continue;
             Party p = parties.get(w);
             if (p != null && p.queued) continue;
-            w.WriteOne(prefix + "WAITING " + waitingFor(bins, p == null ? 1 : p.members.size()));
+            w.WriteOne(prefix + "WAITING " + waitingFor(bins, p == null ? w : p.leader, p == null ? 1 : p.members.size()));
         }
     }
 
     // 우리 파티(k명)가 지금 매칭을 시작하면 들어갈 자리에 이미 모여 있는 사람 수 (groups와 같은 규칙: 들어갈 수 있는 첫 자리, 없으면 새 자리라 0)
-    private int waitingFor(List<List<Party>> bins, int k) {
+    private int waitingFor(List<List<Party>> bins, UserService leader, int k) {
         for (List<Party> b : bins) {
             int n = count(b);
-            if (n + k <= max) return n;
+            if (n + k <= max && fits(b, leader)) return n;
         }
         return 0;
     }
@@ -414,6 +438,8 @@ public class Matchmaker {
         for (Party p : pick) {
             queue.remove(p);
             p.queued = false;
+            for (UserService inv : p.pending) inv.WriteOne(prefix + "INVITE_GONE " + p.leader.nick()); // 게임이 시작돼서 초대는 끝
+            p.pending.clear();
             for (UserService x : p.members) {
                 people.add(x);
                 from.add(p);

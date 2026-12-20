@@ -86,11 +86,26 @@ public class AppFrame extends JFrame {
 
     // ===== 로그인 정보 (서버가 /LOGIN_OK, /JOIN_OK, /ME_INFO로 알려줌) =====
     public String realName, birth, gender, myNick, phone = "-", dbStudentId = "";
+    public String school = "";              // 14주차: 로그인 정보에 들어 있는 학교
+    public boolean sameSchoolOnly = false;  // 14주차: 랜덤 매칭을 같은 학교끼리만 (기본은 다른 학교와도)
     public Profile me;
 
     private final JPanel root = new UI.GradientPanel();
     private final Widgets.NavBar nav;
-    private final JLabel toast = new JLabel("", SwingConstants.CENTER);
+    // 알림 토스트. 네모로 칠하면 모서리에 흰색이 비쳐서 둥근 알약 모양을 직접 그림
+    private final JLabel toast = new JLabel("", SwingConstants.CENTER) {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void paintComponent(java.awt.Graphics g) {
+            java.awt.Graphics2D g2 = (java.awt.Graphics2D) g.create();
+            Widgets.smooth(g2);
+            g2.setColor(getBackground());
+            g2.fillRoundRect(0, 0, getWidth(), getHeight(), getHeight(), getHeight());
+            g2.dispose();
+            super.paintComponent(g);
+        }
+    };
     private final Timer toastTimer;
     private final Map<String, Screen> screens = new HashMap<>();
     private final ArrayDeque<String> back = new ArrayDeque<>();
@@ -127,6 +142,8 @@ public class AppFrame extends JFrame {
     final YutScreen yut;
     final HalliScreen halli;
     final AgreeScreen agree;
+    final InquiryScreens.Ask ask;     // 14주차 문의사항 (회원)
+    final InquiryScreens.Admin admin; // 14주차 문의 관리 (관리자 계정)
 
     // ===== 네트워크 =====
     private Socket socket;
@@ -144,12 +161,11 @@ public class AppFrame extends JFrame {
         root.setPreferredSize(new Dimension(W, SCREEN_H + NAV_H));
         setContentPane(root);
 
-        toast.setOpaque(true);
+        toast.setOpaque(false); // true면 사각형 배경이 같이 칠해짐
         toast.setBackground(new Color(0x3B3650));
         toast.setForeground(Color.WHITE);
         toast.setFont(UI.font(Font.BOLD, 12f));
         toast.setVisible(false);
-        toast.putClientProperty("FlatLaf.style", "arc: 999");
         root.add(toast);
         toastTimer = new Timer(2200, e -> toast.setVisible(false));
         toastTimer.setRepeats(false);
@@ -171,6 +187,8 @@ public class AppFrame extends JFrame {
         yut = add(new YutScreen(this), "yut");
         halli = add(new HalliScreen(this), "halli");
         agree = add(new AgreeScreen(this), "agree");
+        ask = add(new InquiryScreens.Ask(this), "ask");
+        admin = add(new InquiryScreens.Admin(this), "admin");
 
         // 윷놀이 초대 알림 (어느 화면에 있든 위쪽에 뜸)
         inviteBar.setBounds(12, 10, W - 24, 62);
@@ -226,7 +244,7 @@ public class AppFrame extends JFrame {
         }
         current = key;
         Screen s = screens.get(key);
-        boolean outside = key.equals("login") || key.equals("setup") && setup.isFirstTime();
+        boolean outside = key.equals("login") || key.equals("admin") || key.equals("setup") && setup.isFirstTime(); // 관리자 화면도 탭바 없음
         nav.setVisible(!outside);
         s.setSize(W, outside ? SCREEN_H + NAV_H : SCREEN_H);
         s.setVisible(true);
@@ -429,14 +447,46 @@ public class AppFrame extends JFrame {
                     gender = a[2];
                     phone = a.length > 5 ? a[5] : "-";
                     dbStudentId = a.length > 6 ? a[6] : "";
+                    school = a.length > 7 ? a[7] : "";
                     if (a[3].equals("-") || a[4].equals("0")) { // 처음 온 사람 -> 프로필 설정
                         setup.openFirst(a[3].equals("-") ? "" : a[3]);
                         go("setup", false);
                     }
                     break;
                 }
+                case "/ADMIN_OK": // 14주차 관리자 계정은 앱 대신 문의 관리 화면으로
+                    myNick = "관리자";
+                    go("admin", false);
+                    break;
+                case "/INQ_OK": ask.sent(); break;
+                case "/INQ_ANSWER_OK": toast("답변을 저장했어요"); break;
+                case "/INQ_FAIL":
+                    ask.failed();
+                    toast(reasonText(rest));
+                    break;
+                case "/INQ_LIST_BEGIN":
+                    if (rest.equals("all")) admin.begin();
+                    else ask.begin();
+                    break;
+                case "/INQ_ITEM": { // my|all 문의 한 줄
+                    String[] a = rest.split(" ", 2);
+                    InquiryScreens.Item it = new InquiryScreens.Item(a[1]);
+                    if (a[0].equals("all")) admin.item(it);
+                    else ask.item(it);
+                    break;
+                }
+                case "/INQ_LIST_END":
+                    if (rest.equals("all")) admin.end();
+                    else ask.end();
+                    break;
                 case "/SETUP_FAIL": setup.error(reasonText(rest)); break;
                 case "/JOIN_OK": myNick = rest.split(" ")[0]; break;
+                case "/SCHOOL_MATCH": // 14주차 매칭 설정 (로그인할 때, 바꿨을 때)
+                    sameSchoolOnly = rest.trim().equals("1");
+                    yut.schoolChanged();
+                    halli.schoolChanged();
+                    menu.schoolChanged();
+                    break;
                 case "/ME_INFO": {
                     boolean first = me == null;
                     me = Profile.decode(rest);
@@ -453,7 +503,12 @@ public class AppFrame extends JFrame {
                     break;
                 }
                 case "/BROWSE_LIST": browse.setList(Member.parseList(rest)); break;
-                case "/USER_INFO": detail.show(Member.parse(rest)); break;
+                case "/USER_INFO": {
+                    Member mm = Member.parse(rest);
+                    if ("dm".equals(current) && mm.nick.equals(dm.partner())) dm.setFriend(mm.friend); // 14주차 채팅방 친구 버튼
+                    else detail.show(mm);
+                    break;
+                }
                 case "/LIKE_OK": {
                     String[] a = rest.split(" ");
                     boolean on = a[1].equals("1");
@@ -481,6 +536,7 @@ public class AppFrame extends JFrame {
                         case "삭제": toast(a[1] + "님과 친구를 끊었어요"); break;
                     }
                     detail.reload(a[1]);
+                    dm.reload(a[1]);
                     if ("friends".equals(current)) friends.reload();
                     break;
                 }
@@ -489,6 +545,7 @@ public class AppFrame extends JFrame {
                     if (a[0].equals("요청")) toast(a[1] + "님이 친구 요청을 보냈어요");
                     else if (a[0].equals("수락")) toast(a[1] + "님과 친구가 됐어요");
                     detail.reload(a[1]);
+                    dm.reload(a[1]);
                     send("/FRIENDS"); // 받은 요청 표시(탭바 점)도 같이 갱신
                     if ("friends".equals(current)) send("/LIKES");
                     break;
@@ -507,6 +564,7 @@ public class AppFrame extends JFrame {
                 }
                 case "/DM_HISTORY_END": dm.historyDone(); break;
                 case "/DM_LIST": chatList.setDms(rest); break;
+                case "/DM_DELETED": toast("'" + rest + "'님과의 채팅방을 삭제했어요"); break;
                 case "/FAIL": {
                     String[] a = rest.split(" ", 2);
                     toast(reasonText(a.length > 1 ? a[1] : rest));
@@ -587,6 +645,11 @@ public class AppFrame extends JFrame {
         switch (reason) {
             case "이미접속중": return "그 계정은 이미 접속 중이에요";
             case "없는계정": return "없는 계정이에요";
+            case "문의없음": return "문의 내용을 적어 주세요";
+            case "답변없음": return "답변 내용을 적어 주세요";
+            case "문의길이": return "1000자까지만 쓸 수 있어요";
+            case "없는문의": return "없는 문의예요";
+            case "관리자아님": return "관리자만 할 수 있어요";
             case "닉네임없음": return "닉네임을 입력해 주세요";
             case "닉네임길이": return "닉네임은 2~10자로 해 주세요";
             case "닉네임띄어쓰기": return "닉네임에 띄어쓰기는 못 써요";

@@ -50,6 +50,18 @@ public class UserService extends Thread {
         return UserName;
     }
 
+    // 14주차: 로그인한 계정의 학교 (로그인 전이면 -)
+    String school() {
+        AccountDB.Account a = account();
+        return a == null ? "-" : a.school;
+    }
+
+    // 14주차: 관리자로 로그인했는지 (관리자는 앱에 입장하지 않고 문의 관리만 함)
+    boolean isAdmin() {
+        AccountDB.Account a = account();
+        return a != null && a.isAdmin();
+    }
+
     boolean isJoined() {
         return joined;
     }
@@ -62,7 +74,7 @@ public class UserService extends Thread {
     // 로그인 성공 (LoginHandler만 부름). 성별은 주민번호에서 정해지고 이후로 바꾸는 명령은 없음
     void login(AccountDB.Account a) {
         account = a;
-        Gender = a.gender();
+        Gender = a.isAdmin() ? "" : a.gender();
     }
 
     // 앱 입장 (ServerContext.addUser 안에서만 부름)

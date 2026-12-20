@@ -4,24 +4,30 @@
 //            (처음엔 홈 카드 + 랜덤매칭이 따로 있었는데 빼고 홈에서 바로 둘러보게 바꿈)
 //   Detail   한 사람 프로필 자세히
 //   Friends  친구 탭 (14주차, 원래 Likes 찜 탭). 받은 요청, 친구, 보낸 요청, 찜한 룸메
-//   Menu     내 프로필 수정, 환경설정, 문의사항, 로그아웃
+//   Menu     환경설정 화면 (14주차): 내 프로필 카드(누르면 수정), 미니게임 매칭, 문의사항, 로그아웃
 
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
+import java.awt.BasicStroke;
 import java.awt.Font;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 import java.awt.Insets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
 import javax.swing.Box;
+import javax.swing.ButtonGroup;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JRadioButton;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
 import javax.swing.JToggleButton;
@@ -136,11 +142,14 @@ public class Screens {
 
             search.putClientProperty("JTextField.placeholderText", "닉네임 검색");
             search.putClientProperty("JTextField.showClearButton", true);
-            search.setBounds(20, 80, W - 132, 38);
+            search.setBounds(20, 80, W - 100, 38);
             add(search);
-            filterBtn = UI.pill("필터", UI.LAVENDER, Color.WHITE);
+            filterBtn = UI.pill("", UI.LAVENDER, Color.WHITE); // 14주차: 글자 대신 깔때기 아이콘 (켜진 필터 수만 옆에)
+            filterBtn.setIcon(new FunnelIcon(18, Color.WHITE));
+            filterBtn.setIconTextGap(3);
+            filterBtn.setToolTipText("필터");
             filterBtn.setMargin(new Insets(0, 0, 0, 0));
-            filterBtn.setBounds(W - 104, 80, 84, 38);
+            filterBtn.setBounds(W - 72, 80, 52, 38);
             add(filterBtn);
             filterBtn.addActionListener(e -> showSheet(!sheetVisible()));
 
@@ -340,7 +349,7 @@ public class Screens {
             list.done();
 
             int n = activeCount();
-            filterBtn.setText(n > 0 ? "필터 " + n : "필터");
+            filterBtn.setText(n > 0 ? String.valueOf(n) : "");
             summary.setText(n > 0 ? "필터 " + n + "개 적용 중 / " + rows.size() + "명" : "전체 " + rows.size() + "명");
             reset.setVisible(!sheet.isVisible() && n > 0);
             sheetClose.setText(rows.size() + "명 보기");
@@ -367,20 +376,24 @@ public class Screens {
             header("프로필", null, app::goBack);
             status.setBounds(48, 54, 300, 20);
             add(status);
-            card.setBounds(20, 96, W - 40, 370);
+            card.setBounds(20, 96, W - 40, 424); // 14주차: 맨 아래 궁합 줄만큼 길어짐
             add(card);
             heart = new Widgets.Heart(30, () -> {
                 if (m != null) app.send("/LIKE " + m.nick + " " + (m.liked ? 0 : 1));
             });
-            heart.setLocation(W - 70, 434);
+            heart.setLocation(W - 74, 125); // 14주차: 이름 칸 오른쪽 위 (궁합은 카드 맨 아래 줄로)
             add(heart);
             setComponentZOrder(heart, 0);
             // 14주차 친구 버튼 (지금 상태에 따라 글자와 하는 일이 바뀜)
-            friendBtn.setBounds(20, 484, 120, 46);
+            friendBtn.setBounds(20, 538, 120, 46);
             add(friendBtn);
             friendBtn.addActionListener(e -> friendAction());
+            friendBtn.setMargin(new Insets(0, 0, 0, 0));
+            friendBtn.setIconTextGap(5);
             JButton message = UI.pill("메시지 보내기", UI.LAVENDER, Color.WHITE);
-            message.setBounds(148, 484, W - 168, 46);
+            message.setIcon(new LetterPlaneIcon(24)); // 14주차: 하트 편지 + 종이비행기
+            message.setIconTextGap(7);
+            message.setBounds(148, 538, W - 168, 46);
             add(message);
             message.addActionListener(e -> {
                 if (m != null) app.dm.open(m.nick, m.profile.avatar);
@@ -400,14 +413,18 @@ public class Screens {
 
         public void show(Member m) {
             this.m = m;
-            card.show(m.nick, m.profile, m.score);
+            card.show(m.nick, m.profile, app.me, m.score); // 14주차: 내 답이랑 나란히 비교
             card.setVisible(true);
             heart.setOn(m.liked);
             heart.setVisible(true);
             String[] texts = { "친구 추가", "요청 취소", "요청 수락", "친구 끊기" };
             friendBtn.setText(texts[Math.max(0, Math.min(3, m.friend))]);
+            // 14주차 아이콘: 친구 추가, 수락은 +, 요청 취소는 빨간 X, 친구 끊기는 빨간 -
+            int mark = m.friend == Member.SENT ? FriendAddIcon.CANCEL : m.friend == Member.FRIEND ? FriendAddIcon.REMOVE : FriendAddIcon.ADD;
+            friendBtn.setIcon(new FriendAddIcon(22, mark));
             friendBtn.setVisible(true);
-            status.setText(m.friend == Member.FRIEND ? "친구예요" : m.friend == Member.RECEIVED ? "나한테 친구 요청을 보냈어요" : "");
+            String fs = m.friend == Member.FRIEND ? "친구예요" : m.friend == Member.RECEIVED ? "나한테 친구 요청을 보냈어요" : "";
+            status.setText(m.school.isEmpty() ? fs : m.school + (fs.isEmpty() ? "" : " / " + fs)); // 14주차: 학교도
         }
 
         private void friendAction() {
@@ -707,43 +724,94 @@ public class Screens {
         }
     }
 
-    // ===================== 메뉴 =====================
+    // ===================== 메뉴 (14주차: 화면 전체가 환경설정) =====================
+    // 위: 내 프로필 카드 (누르면 프로필 수정), 가운데: 미니게임 매칭 설정, 아래: 문의사항, 로그아웃
     public static class Menu extends AppFrame.Screen {
         private static final long serialVersionUID = 1L;
         private final AppFrame app;
         private final Avatar avatar = new Avatar(0, 56);
         private final JLabel nick = UI.title("", 16f), info = UI.sub("");
+        private final JRadioButton any = new JRadioButton("다른 학교와도 플레이하기");
+        private final JRadioButton same = new JRadioButton("같은 학교끼리 플레이하기");
 
         public Menu(AppFrame app) {
             super("menu");
             this.app = app;
-            header("메뉴", null);
+            header("환경설정", null);
+
+            // ---- 내 프로필 (카드 전체를 누르면 수정 화면) ----
             avatar.setLocation(40, 84);
             add(avatar);
             nick.setBounds(110, 88, 220, 24);
             add(nick);
-            info.setBounds(110, 112, 240, 20);
+            info.setBounds(110, 112, 220, 20);
             add(info);
+            JPanel profileHit = new JPanel();
+            profileHit.setOpaque(false);
+            profileHit.setBounds(20, 70, W - 40, 80);
+            Widgets.onClick(profileHit, () -> {
+                app.setup.openEdit();
+                app.go("setup", true);
+            });
+            add(profileHit);
+            setComponentZOrder(profileHit, 0);
             UI.card(this, 20, 70, W - 40, 84);
 
-            String[] items = { "내 프로필 수정", "환경설정", "문의사항", "로그아웃" };
-            for (int i = 0; i < items.length; i++) {
-                final int idx = i;
-                JLabel l = UI.title(items[i], 15f);
-                if (i == 3) l.setForeground(UI.ERROR);
-                l.setBounds(44, 186 + i * 64, 260, 24);
-                add(l);
-                JLabel arrow = UI.sub(">");
-                arrow.setBounds(W - 60, 186 + i * 64, 20, 24);
-                add(arrow);
-                JPanel hit = new JPanel(); // 줄 전체를 눌러도 되게
-                hit.setOpaque(false);
-                hit.setBounds(20, 172 + i * 64, W - 40, 52);
-                Widgets.onClick(hit, () -> pick(idx));
-                add(hit);
-                setComponentZOrder(hit, 0);
-                UI.card(this, 20, 172 + i * 64, W - 40, 56);
+            // ---- 미니게임 매칭 ----
+            JLabel sec = UI.title("미니게임 매칭", 14f);
+            sec.setBounds(28, 172, 200, 22);
+            add(sec);
+            ButtonGroup g = new ButtonGroup();
+            int y = 210;
+            for (JRadioButton b : new JRadioButton[] { any, same }) {
+                g.add(b);
+                b.setOpaque(false);
+                b.setFont(UI.font(Font.PLAIN, 13.5f));
+                b.setForeground(UI.TEXT);
+                b.setFocusPainted(false);
+                b.setBounds(40, y, W - 80, 28);
+                add(b);
+                y += 34;
             }
+            any.addActionListener(e -> setSchool(false));
+            same.addActionListener(e -> setSchool(true));
+            JLabel note = UI.sub("랜덤 매칭에만 적용돼요. 친구 초대는 학교 상관없이 돼요");
+            note.setFont(UI.font(Font.PLAIN, 11.5f));
+            note.setBounds(44, 278, W - 88, 18);
+            add(note);
+            UI.card(this, 20, 198, W - 40, 112);
+
+            // ---- 기타 ----
+            JLabel qa = UI.title("문의사항", 15f);
+            qa.setBounds(44, 348, 260, 24);
+            add(qa);
+            JLabel arrow = UI.sub(">");
+            arrow.setBounds(W - 60, 348, 20, 24);
+            add(arrow);
+            JPanel qaHit = new JPanel(); // 줄 전체를 눌러도 되게
+            qaHit.setOpaque(false);
+            qaHit.setBounds(20, 334, W - 40, 52);
+            Widgets.onClick(qaHit, () -> pick(0));
+            add(qaHit);
+            setComponentZOrder(qaHit, 0);
+            UI.card(this, 20, 334, W - 40, 56);
+
+            // 로그아웃: 가로 꽉 채우지 않고 가운데에 아이콘 + 글자
+            int lw = 150, lx = (W - lw) / 2, ly = 420;
+            JPanel out = new JPanel(null);
+            out.setOpaque(false);
+            out.setBounds(lx, ly, lw, 48);
+            LogoutIcon ic = new LogoutIcon();
+            ic.setBounds(24, 10, 28, 28);
+            out.add(ic);
+            JLabel ol = UI.title("로그아웃", 15f);
+            ol.setForeground(LogoutIcon.DEEP);
+            ol.setBounds(60, 12, 80, 24);
+            out.add(ol);
+            Widgets.onClick(out, () -> pick(1));
+            add(out);
+            setComponentZOrder(out, 0);
+            UI.card(this, lx, ly, lw, 50);
             JLabel foot = UI.sub("동거생활 v0.11 / 로컬호스트쨩");
             foot.setFont(UI.font(Font.PLAIN, 11f));
             foot.setHorizontalAlignment(SwingConstants.CENTER);
@@ -756,27 +824,231 @@ public class Screens {
             if (app.me == null) return;
             avatar.setIndex(app.me.avatar);
             nick.setText(app.myNick);
-            info.setText(app.realName + " / " + (app.gender.equals("M") ? "남" : "여") + " / 네이버 로그인");
+            info.setText(app.realName + " / " + (app.gender.equals("M") ? "남" : "여") + (app.school.isEmpty() ? "" : " / " + app.school));
+            schoolChanged();
+        }
+
+        // 서버가 알려준 설정을 라디오 버튼에 반영 (/SCHOOL_MATCH)
+        public void schoolChanged() {
+            same.setText("같은 학교끼리 플레이하기" + (app.school.isEmpty() ? "" : " (" + app.school + ")"));
+            (app.sameSchoolOnly ? same : any).setSelected(true);
+        }
+
+        private void setSchool(boolean on) {
+            if (on == app.sameSchoolOnly) return;
+            app.send("/SCHOOL_MATCH " + (on ? 1 : 0));
+            app.toast(on ? "이제 같은 학교 학생끼리만 매칭돼요" : "다른 학교 학생과도 매칭돼요");
         }
 
         private void pick(int i) {
-            switch (i) {
-                case 0:
-                    app.setup.openEdit();
-                    app.go("setup", true);
-                    break;
-                case 1:
-                    JOptionPane.showMessageDialog(app, "<html>알림, 테마 설정은 다음 주에 추가할 예정이에요.<br>"
-                            + "지금은 글꼴(나눔스퀘어라운드)과 파스텔 테마만 있어요.</html>", "환경설정", JOptionPane.PLAIN_MESSAGE);
-                    break;
-                case 2:
-                    JOptionPane.showMessageDialog(app, "<html>로컬호스트쨩 (9조)<br>김여진, 박수아<br><br>"
-                            + "버그나 하고 싶은 말은 팀원에게 직접 알려 주세요!</html>", "문의사항", JOptionPane.PLAIN_MESSAGE);
-                    break;
-                default:
-                    int r = JOptionPane.showConfirmDialog(app, "로그아웃할까요?", "로그아웃", JOptionPane.YES_NO_OPTION);
-                    if (r == JOptionPane.YES_OPTION) app.logout();
+            if (i == 0) {
+                app.go("ask", true); // 14주차: 팝업 대신 문의 쓰는 화면 (관리자가 답변)
+            } else {
+                int r = JOptionPane.showConfirmDialog(app, "로그아웃할까요?", "로그아웃", JOptionPane.YES_NO_OPTION);
+                if (r == JOptionPane.YES_OPTION) app.logout();
             }
+        }
+    }
+    // 로그아웃 아이콘 (연보라 둥근 네모 안에 사람 + 나가는 문 화살표)
+    static class LogoutIcon extends JComponent {
+        private static final long serialVersionUID = 1L;
+        static final Color BG = new Color(0xF4E6FD), DEEP = new Color(0xB463F5), LIGHT = new Color(0xDDA8F7);
+
+        @Override
+        protected void paintComponent(Graphics g0) {
+            Graphics2D g = (Graphics2D) g0.create();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+            double k = Math.min(getWidth(), getHeight()) / 447.0; // 원본 447px 기준 좌표
+            g.scale(k, k);
+            g.setColor(BG);
+            g.fill(new java.awt.geom.RoundRectangle2D.Double(14, 14, 419, 419, 110, 110));
+            g.setColor(DEEP);
+            g.fill(new java.awt.geom.Ellipse2D.Double(160, 105, 110, 110));
+            java.awt.geom.Path2D body = new java.awt.geom.Path2D.Double();
+            body.moveTo(112, 285);
+            body.curveTo(112, 262, 125, 255, 150, 250);
+            body.curveTo(175, 244, 200, 240, 220, 239);
+            body.lineTo(220, 333);
+            body.lineTo(130, 333);
+            body.curveTo(120, 333, 112, 325, 112, 315);
+            body.closePath();
+            g.fill(body);
+            g.setColor(LIGHT);
+            g.setStroke(new BasicStroke(22, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            java.awt.geom.Path2D door = new java.awt.geom.Path2D.Double();
+            door.moveTo(295, 228);
+            door.lineTo(268, 228);
+            door.quadTo(245, 228, 245, 251);
+            door.lineTo(245, 304);
+            door.quadTo(245, 327, 268, 327);
+            door.lineTo(295, 327);
+            g.draw(door);
+            g.drawLine(268, 272, 328, 272);
+            g.drawLine(308, 252, 328, 272);
+            g.drawLine(308, 292, 328, 272);
+            g.dispose();
+        }
+    }
+
+    // 필터 깔때기 아이콘 (위 테두리 + 안쪽 가로줄, 아래로 좁아지는 몸통, 비스듬히 잘린 대롱)
+    static class FunnelIcon implements javax.swing.Icon {
+        private final int size;
+        private final Color color;
+
+        FunnelIcon(int size, Color color) {
+            this.size = size;
+            this.color = color;
+        }
+
+        public int getIconWidth() {
+            return size;
+        }
+
+        public int getIconHeight() {
+            return size;
+        }
+
+        public void paintIcon(Component c, Graphics g, int x, int y) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            Widgets.smooth(g2);
+            g2.translate(x, y);
+            float k = size / 24f; // 24칸 기준 좌표
+            g2.scale(k, k);
+            g2.setColor(color);
+            g2.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            java.awt.geom.Path2D p = new java.awt.geom.Path2D.Float();
+            p.moveTo(2.5f, 2.5f);
+            p.lineTo(21.5f, 2.5f);
+            p.lineTo(14f, 12.5f);
+            p.lineTo(14f, 19.5f);
+            p.lineTo(10f, 22f);
+            p.lineTo(10f, 12.5f);
+            p.closePath();
+            g2.draw(p);
+            g2.draw(new java.awt.geom.Line2D.Float(4.4f, 5.6f, 19.6f, 5.6f)); // 위쪽 안쪽 줄
+            g2.dispose();
+        }
+    }
+
+    // 친구 추가 아이콘 (두 사람, 분홍 -> 파랑). 뒤 사람 몸통에 + / 빨간 X / 빨간 -
+    static class FriendAddIcon implements javax.swing.Icon {
+        static final int ADD = 0, CANCEL = 1, REMOVE = 2;
+        private final int size, mark;
+
+        FriendAddIcon(int size, int mark) {
+            this.size = size;
+            this.mark = mark;
+        }
+
+        public int getIconWidth() {
+            return size;
+        }
+
+        public int getIconHeight() {
+            return size;
+        }
+
+        public void paintIcon(Component c, Graphics g, int x, int y) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            Widgets.smooth(g2);
+            g2.translate(x, y);
+            g2.scale(size / 48f, size / 48f); // 48칸 기준
+            java.awt.GradientPaint grad = new java.awt.GradientPaint(2, 0, new Color(0xF0459F), 46, 0, new Color(0x3D86D8));
+            // 뒤 사람 (오른쪽 위)
+            java.awt.geom.Area back = new java.awt.geom.Area(new java.awt.geom.Ellipse2D.Float(26, 2, 15, 18));
+            back.add(new java.awt.geom.Area(new java.awt.geom.RoundRectangle2D.Float(24, 20, 22, 22, 12, 12)));
+            // 앞 사람 (왼쪽 아래, 크게)
+            java.awt.geom.Area front = new java.awt.geom.Area(new java.awt.geom.Ellipse2D.Float(8, 7, 15, 18));
+            front.add(new java.awt.geom.Area(new java.awt.geom.RoundRectangle2D.Float(2, 25, 27, 21, 12, 12)));
+            // 앞 사람 둘레만큼 뒤 사람을 파내서 사이에 틈이 보이게
+            java.awt.geom.Area gap = new java.awt.geom.Area(new BasicStroke(5f).createStrokedShape(front));
+            gap.add(front);
+            back.subtract(gap);
+            g2.setPaint(grad);
+            g2.fill(back);
+            g2.fill(front);
+            float mx = 37, my = 33;
+            if (mark == ADD) {
+                g2.setColor(Color.WHITE);
+                g2.setStroke(new BasicStroke(3.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.draw(new java.awt.geom.Line2D.Float(mx - 4.5f, my, mx + 4.5f, my));
+                g2.draw(new java.awt.geom.Line2D.Float(mx, my - 4.5f, mx, my + 4.5f));
+            } else { // 흰 동그라미 위에 빨간 X 또는 -
+                g2.setColor(Color.WHITE);
+                g2.fill(new java.awt.geom.Ellipse2D.Float(mx - 9, my - 9, 18, 18));
+                g2.setColor(new Color(0xE5486C));
+                g2.setStroke(new BasicStroke(3.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.draw(new java.awt.geom.Line2D.Float(mx - 4.5f, mark == CANCEL ? my - 4.5f : my, mx + 4.5f, mark == CANCEL ? my + 4.5f : my));
+                if (mark == CANCEL) g2.draw(new java.awt.geom.Line2D.Float(mx - 4.5f, my + 4.5f, mx + 4.5f, my - 4.5f));
+            }
+            g2.dispose();
+        }
+    }
+
+    // 메시지 아이콘 (종이비행기 위에 하트 편지). 보라 버튼 위라 흰 선 + 옅은 면
+    static class LetterPlaneIcon implements javax.swing.Icon {
+        private final int size;
+
+        LetterPlaneIcon(int size) {
+            this.size = size;
+        }
+
+        public int getIconWidth() {
+            return size;
+        }
+
+        public int getIconHeight() {
+            return size;
+        }
+
+        public void paintIcon(Component c, Graphics g, int x, int y) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            Widgets.smooth(g2);
+            g2.translate(x, y);
+            g2.scale(size / 48f, size / 48f); // 48칸 기준
+            Color line = Color.WHITE, face = new Color(255, 255, 255, 70);
+            g2.setStroke(new BasicStroke(2.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            // 종이비행기 (오른쪽 위 끝으로 날아감)
+            java.awt.geom.Path2D plane = new java.awt.geom.Path2D.Float();
+            plane.moveTo(1, 27);
+            plane.lineTo(46, 7);
+            plane.lineTo(31, 38);
+            plane.closePath();
+            g2.setColor(face);
+            g2.fill(plane);
+            g2.setColor(line);
+            g2.draw(plane);
+            java.awt.geom.Path2D fold = new java.awt.geom.Path2D.Float(); // 가운데 접힌 줄 + 아래 꼬리
+            fold.moveTo(46, 7);
+            fold.lineTo(17, 31);
+            fold.lineTo(16, 43);
+            fold.lineTo(22, 35);
+            g2.draw(fold);
+            // 편지 봉투 (살짝 기울여서 비행기 위에)
+            java.awt.geom.AffineTransform keep = g2.getTransform();
+            g2.rotate(Math.toRadians(-14), 20, 18);
+            java.awt.geom.RoundRectangle2D env = new java.awt.geom.RoundRectangle2D.Float(8, 9, 26, 18, 4, 4);
+            g2.setColor(UI.LAVENDER); // 뒤 비행기 선이 비치지 않게 버튼 색으로 먼저 칠함
+            g2.fill(env);
+            g2.setColor(new Color(255, 255, 255, 110));
+            g2.fill(env);
+            g2.setColor(line);
+            g2.draw(env);
+            java.awt.geom.Path2D flap = new java.awt.geom.Path2D.Float();
+            flap.moveTo(9, 10);
+            flap.lineTo(21, 20);
+            flap.lineTo(33, 10);
+            g2.draw(flap);
+            // 하트 (봉투 가운데)
+            java.awt.geom.Path2D heart = Widgets.heartPath(16.5f, 12.5f, 9f);
+            g2.setColor(new Color(0xFF8FB8));
+            g2.fill(heart);
+            g2.setColor(line);
+            g2.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g2.draw(heart);
+            g2.setTransform(keep);
+            g2.dispose();
         }
     }
 }

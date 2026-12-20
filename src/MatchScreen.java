@@ -53,7 +53,9 @@ public abstract class MatchScreen extends AppFrame.Screen {
     private int dots;
 
     // ===== 부품 =====
-    private final JButton topBtn = UI.soft("친구 초대");
+    private final JButton topBtn = UI.soft("");
+    private final javax.swing.Icon inviteIcon = new InviteIcon(32); // 14주차: "친구 초대" 글자 대신
+    private final JLabel lobbySub = UI.sub("");
     private final JButton soundBtn = new JButton(); // 소리 켜기/끄기 (게임 중에만 보임)
     private final JPanel lobby = new JPanel(null);
     private final Seat[] seats = new Seat[4];
@@ -74,9 +76,10 @@ public abstract class MatchScreen extends AppFrame.Screen {
         this.max = max;
         view = v;
         viewComp = v;
-        header(title, sub, app::goBack);
+        header(title, sub, this::back);
 
         topBtn.setMargin(new Insets(0, 0, 0, 0));
+        topBtn.setToolTipText("친구 초대");
         topBtn.setBounds(W - 24 - 92, 28, 92, 34);
         add(topBtn);
         soundBtn.setIcon(new SpeakerIcon());
@@ -102,9 +105,9 @@ public abstract class MatchScreen extends AppFrame.Screen {
         JLabel t = UI.title(min == max ? "같이 할 " + max + "명" : "같이 할 " + min + "~" + max + "명", 15f);
         t.setBounds(24, 8, 200, 22);
         lobby.add(t);
-        JLabel s = UI.sub("친구를 초대하지 않으면 전부 랜덤으로 만나요");
-        s.setBounds(24, 30, 340, 18);
-        lobby.add(s);
+        lobbySub.setBounds(24, 30, 352, 18);
+        lobby.add(lobbySub);
+        schoolChanged();
         int sw = (W - 48 - 10) / 2;
         for (int i = 0; i < 4; i++) {
             seats[i] = new Seat(i);
@@ -267,15 +270,24 @@ public abstract class MatchScreen extends AppFrame.Screen {
         view.reset();
     }
 
+    // 14주차: 매칭 중에 뒤로 가면 매칭을 자동으로 취소하고 알림
+    private void back() {
+        if (queued && !view.isStarted()) {
+            app.send(prefix + "CANCEL");
+            queued = false;
+            anim.stop();
+            app.toast(gameName + " 매칭을 취소했어요");
+            refresh();
+        }
+        app.goBack();
+    }
+
     private void openPicker() {
         if (!amLeader()) {
             app.toast("방장만 초대할 수 있어요");
             return;
         }
-        if (queued) {
-            app.toast("매칭 중에는 초대할 수 없어요");
-            return;
-        }
+        // 14주차: 매칭 중에도 그대로 초대. 친구가 수락하면 매칭이 이어지면서 같이 들어감
         picker.fill(null);
         picker.setVisible(true);
         app.send(prefix + "FRIENDS");
@@ -297,14 +309,28 @@ public abstract class MatchScreen extends AppFrame.Screen {
         return queued && host && min < max && waiting >= min;
     }
 
+    // 14주차: 학교 설정에 따라 대기실 안내 글을 바꿈 (메뉴 > 환경설정)
+    void schoolChanged() {
+        if (app.sameSchoolOnly) lobbySub.setText("랜덤 매칭은 같은 학교(" + app.school + ") 학생끼리만 만나요");
+        else lobbySub.setText("친구를 초대하지 않으면 전부 랜덤으로 만나요");
+    }
+
     private void refresh() {
         boolean game = view.isStarted();
         viewComp.setVisible(game);
         lobby.setVisible(!game);
-        topBtn.setText(game && !view.isOver() ? (view.amRanked() ? "나가기" : "기권") : "친구 초대");
+        if (game && !view.isOver()) { // 게임 중: 기권 / 나가기 글자
+            topBtn.setText(view.amRanked() ? "나가기" : "기권");
+            topBtn.setIcon(null);
+            topBtn.setBounds(W - 24 - 92, 28, 92, 34);
+        } else { // 대기실: 친구 초대 아이콘만
+            topBtn.setText("");
+            topBtn.setIcon(inviteIcon);
+            topBtn.setBounds(W - 24 - 46, 25, 46, 40);
+        }
         topBtn.setVisible(!(game && view.isOver()));
         soundBtn.setVisible(game);
-        topBtn.setEnabled(game || (amLeader() && !queued));
+        topBtn.setEnabled(game || amLeader()); // 14주차: 매칭 중에도 눌림 (누르면 매칭 취소 후 초대)
         if (game) {
             repaint();
             return;
@@ -325,8 +351,8 @@ public abstract class MatchScreen extends AppFrame.Screen {
             for (int i = 0; i < preview; i++) list.add(new String[] { "랜덤 플레이어", WAITING });
         }
         if (queued) { // 매칭 중: 랜덤으로 들어온 사람만큼 빈자리를 채워서 보여줌 (누군지는 게임에서도 안 알려줌)
-            int found = Math.min(max, waiting) - list.size();
-            for (int i = 0; i < found; i++) list.add(new String[] { "랜덤 플레이어", RANDOM });
+            int found = Math.min(max, waiting) - partySize(); // 초대 중인 친구는 아직 자리 수에 안 들어감
+            for (int i = 0; i < found && list.size() < 4; i++) list.add(list.size() - pending.size(), new String[] { "랜덤 플레이어", RANDOM });
         }
         for (int i = 0; i < 4; i++) {
             if (i < list.size()) seats[i].set(list.get(i)[0], list.get(i)[1]);
@@ -353,13 +379,13 @@ public abstract class MatchScreen extends AppFrame.Screen {
             mainBtn.setEnabled(true);
         } else if (amLeader() && have >= min) { // 친구끼리 최소 인원 이상: 바로 시작
             hint.setText(empty == 0 ? max + "명이 다 모였어요. 바로 시작할 수 있어요"
-                    : "친구끼리 바로 시작하거나 빈자리를 랜덤으로 채워요");
+                    : "친구끼리 시작하거나, 아래 버튼으로 빈자리를 랜덤 플레이어로 채워요");
             mainBtn.setText("바로 시작 (" + have + "명)");
             mainBtn.setBackground(UI.LAVENDER);
             mainBtn.setEnabled(true);
         } else if (amLeader()) {
             hint.setText((preview > 0 ? "랜덤 매칭에 " + preview + "명이 기다리고 있어요. 시작하면 같이 들어가요"
-                    : "빈자리 " + empty + "명은 랜덤으로 채워요") + (pending.isEmpty() ? "" : " (답 안 한 초대는 취소돼요)"));
+                    : "빈자리 " + empty + "명은 랜덤으로 채워요") + (pending.isEmpty() ? "" : " (초대는 매칭 중에도 계속돼요)"));
             mainBtn.setText("시작하기");
             mainBtn.setBackground(UI.LAVENDER);
             mainBtn.setEnabled(true);
@@ -611,5 +637,60 @@ public abstract class MatchScreen extends AppFrame.Screen {
     // 게임 판
     protected GameView view() {
         return view;
+    }
+
+    // 14주차 친구 초대 아이콘: 연보라 두 사람(보라 테두리) + 왼쪽 아래 동그라미 안 +
+    static class InviteIcon implements javax.swing.Icon {
+        private final int size;
+
+        InviteIcon(int size) {
+            this.size = size;
+        }
+
+        public int getIconWidth() {
+            return size;
+        }
+
+        public int getIconHeight() {
+            return size;
+        }
+
+        public void paintIcon(java.awt.Component c, Graphics g, int x, int y) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            Widgets.smooth(g2);
+            g2.translate(x, y);
+            g2.scale(size / 48f, size / 48f); // 48칸 기준
+            Color fill = new Color(0xE9E4FF), line = UI.LAVENDER; // 앱 보라색에 맞춤 (원본 분홍/자주는 너무 튀어서)
+            BasicStroke st = new BasicStroke(3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
+            java.awt.geom.Area front = person(3, 2, 21);   // 왼쪽 위 사람
+            java.awt.geom.Area back = person(21, 9, 19);   // 오른쪽 사람
+            java.awt.geom.Ellipse2D plus = new java.awt.geom.Ellipse2D.Float(4, 25, 21, 21);
+            // 겹치는 곳은 앞에 오는 것 둘레만큼 파서 흰 틈을 만듦 (원본 아이콘처럼)
+            java.awt.geom.Area gapBack = new java.awt.geom.Area(new BasicStroke(6f).createStrokedShape(back));
+            gapBack.add(new java.awt.geom.Area(back));
+            front.subtract(gapBack);
+            java.awt.geom.Area gapPlus = new java.awt.geom.Area(new BasicStroke(6f).createStrokedShape(plus));
+            gapPlus.add(new java.awt.geom.Area(plus));
+            front.subtract(gapPlus);
+            back.subtract(gapPlus);
+            g2.setStroke(st);
+            for (java.awt.Shape sh : new java.awt.Shape[] { front, back, plus }) {
+                g2.setColor(fill);
+                g2.fill(sh);
+                g2.setColor(line);
+                g2.draw(sh);
+            }
+            g2.draw(new java.awt.geom.Line2D.Float(14.5f, 30, 14.5f, 41));
+            g2.draw(new java.awt.geom.Line2D.Float(9, 35.5f, 20, 35.5f));
+            g2.dispose();
+        }
+
+        // 머리 + 어깨 (x, y 왼쪽 위, w 폭)
+        private static java.awt.geom.Area person(float x, float y, float w) {
+            float hd = w * 0.62f;
+            java.awt.geom.Area a = new java.awt.geom.Area(new java.awt.geom.Ellipse2D.Float(x + (w - hd) / 2, y, hd, hd));
+            a.add(new java.awt.geom.Area(new java.awt.geom.RoundRectangle2D.Float(x, y + hd * 0.95f, w, w * 0.75f, w * 0.45f, w * 0.45f)));
+            return a;
+        }
     }
 }

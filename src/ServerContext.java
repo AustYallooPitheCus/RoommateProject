@@ -47,6 +47,7 @@ public class ServerContext {
         register(files);
         register(new EmoticonHandler(members, dms, rooms)); // 12주차 이모티콘 (새 기능은 이렇게 한 줄로 붙임)
         register(new FriendHandler(this, members)); // 14주차 친구 (요청, 수락)
+        register(new InquiryHandler(this)); // 14주차 문의사항 (회원이 쓰고 관리자가 답변)
         yut = new YutHandler(this);
         register(yut); // 12주차 도파민 윷놀이 (게임 탭 매칭)
         halli = new HalliHandler(this);
