@@ -7,6 +7,7 @@
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.SecureRandom;
@@ -60,8 +61,10 @@ public class FileHandler implements CommandHandler {
             return;
         }
         String id = Long.toString(System.currentTimeMillis(), 36) + Integer.toString(RANDOM.nextInt(1 << 30), 36);
-        Files.createDirectories(UPLOAD_DIR);
-        Files.write(UPLOAD_DIR.resolve(id), data);
+        if (!saveUpload(id, data)) {
+            u.WriteOne("/FAIL /FILE_UP 파일 저장에 실패했습니다.");
+            return;
+        }
         ctx.log("파일 받음 " + name + " (" + size / 1024 + "KB) from " + u.nick() + " -> " + a[1] + " " + a[2]);
         String content = id + "|" + size + "|" + name;
         try {
@@ -71,6 +74,28 @@ public class FileHandler implements CommandHandler {
             u.WriteOne("/FAIL /FILE_UP " + e.getMessage());
         } catch (RoomException e) {
             u.WriteOne("/ROOM_FAIL " + e.getMessage());
+        }
+    }
+
+    private boolean saveUpload(String id, byte[] data) {
+        Path temporary = null;
+        try {
+            Files.createDirectories(UPLOAD_DIR);
+            temporary = Files.createTempFile(UPLOAD_DIR, "upload-", ".tmp");
+            Files.write(temporary, data);
+            Files.move(temporary, UPLOAD_DIR.resolve(id));
+            return true;
+        } catch (IOException e) {
+            ctx.log("첨부 파일 저장 실패: " + e);
+            return false;
+        } finally {
+            if (temporary != null) {
+                try {
+                    Files.deleteIfExists(temporary);
+                } catch (IOException e) {
+                    ctx.log("임시 첨부 파일 삭제 실패: " + e);
+                }
+            }
         }
     }
 
@@ -88,8 +113,11 @@ public class FileHandler implements CommandHandler {
         byte[] data;
         try {
             data = Files.readAllBytes(UPLOAD_DIR.resolve(args[1]));
-        } catch (IOException e) {
+        } catch (NoSuchFileException e) {
             throw new JoinException("없는파일");
+        } catch (IOException e) {
+            ctx.log("첨부 파일 읽기 실패: " + e);
+            throw new JoinException("파일을 읽을 수 없습니다.");
         }
         u.WriteBytes("/FILE_DATA " + args[1] + " " + data.length, data);
     }
