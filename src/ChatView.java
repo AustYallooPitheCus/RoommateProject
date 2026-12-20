@@ -57,6 +57,9 @@ public class ChatView extends JPanel implements Scrollable {
         addBubble(sender, new Bubble(text, mine ? UI.LAVENDER : Color.WHITE, mine ? Color.WHITE : UI.TEXT), millis);
     }
 
+    // 14주차: 상대 닉네임을 누르면 할 일 (프로필 열기). null이면 그냥 글자
+    public java.util.function.Consumer<String> onNameClick;
+
     public boolean isMine(String sender) {
         return sender.equals(me);
     }
@@ -85,6 +88,7 @@ public class ChatView extends JPanel implements Scrollable {
             name.setForeground(UI.TEXT_SUB);
             name.setBorder(new EmptyBorder(4, 6, 2, 0));
             name.setAlignmentX(Component.LEFT_ALIGNMENT);
+            if (onNameClick != null) Widgets.onClick(name, () -> onNameClick.accept(sender));
             col.add(name);
         }
         line.setAlignmentX(Component.LEFT_ALIGNMENT);

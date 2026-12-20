@@ -1,6 +1,7 @@
 // DmHandler.java
 // 1:1 대화 (12주차에 UserService에서 분리)
 //   /DM 닉네임 내용, /DM_HISTORY 닉네임, /DM_LIST, /DM_INFO 닉네임 1|0
+//   /DM_DELETE 닉네임 (14주차 채팅방 삭제, 내 쪽에서만) -> /DM_DELETED 닉네임 + 새 /DM_LIST
 // 메시지는 ServerStore가 dms.txt에 저장. 상대가 접속 중이면 바로 전달
 // 실패는 /FAIL 명령 이유
 
@@ -21,7 +22,7 @@ public class DmHandler implements CommandHandler {
 
     @Override
     public String[] commands() {
-        return new String[] { "/DM", "/DM_HISTORY", "/DM_LIST", "/DM_INFO" };
+        return new String[] { "/DM", "/DM_HISTORY", "/DM_LIST", "/DM_INFO", "/DM_DELETE" };
     }
 
     @Override
@@ -32,6 +33,7 @@ public class DmHandler implements CommandHandler {
                 case "/DM_HISTORY": history(u, args); break;
                 case "/DM_LIST":    list(u); break;
                 case "/DM_INFO":    info(u, args); break;
+                case "/DM_DELETE":  delete(u, args); break;
             }
         } catch (JoinException e) {
             u.WriteOne("/FAIL " + cmd + " " + e.getMessage());
@@ -71,6 +73,16 @@ public class DmHandler implements CommandHandler {
         String other = members.memberByNick(u, args[1]);
         for (ServerStore.Dm d : store.conversation(u.account().id, other)) u.WriteOne(line(d));
         u.WriteOne("/DM_HISTORY_END " + args[1]);
+    }
+
+    // /DM_DELETE 닉네임
+    private void delete(UserService u, String[] args) throws JoinException {
+        if (args.length != 2) throw new JoinException("형식오류");
+        String other = members.memberByNick(u, args[1]);
+        store.clearDm(u.account().id, other);
+        ctx.log("채팅방 삭제 " + u.nick() + " -> " + args[1]);
+        u.WriteOne("/DM_DELETED " + args[1]);
+        list(u);
     }
 
     // /DM_LIST -> /DM_LIST 닉:아바타:시간:종류:마지막내용(URL 인코딩);...

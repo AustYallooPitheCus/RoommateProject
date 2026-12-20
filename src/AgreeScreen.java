@@ -31,21 +31,12 @@ public class AgreeScreen extends AppFrame.Screen {
     public AgreeScreen(AppFrame app) {
         super("game");
         this.app = app;
-        header("동의하기 게임", "혼자 도전 / 실패하면 처음부터", () -> { if (app != null) app.goBack(); });
-        JButton restart = UI.soft("처음부터");
-        restart.setFont(UI.font(Font.PLAIN, 11f));
-        restart.setBounds(152, 78, 88, 28);
-        restart.addActionListener(e -> reset());
-        add(restart);
-        skip.setFont(UI.font(Font.PLAIN, 11f));
-        skip.setBounds(248, 78, 132, 28);
-        skip.setToolTipText("테스트용: 현재 단계를 건너뜁니다");
-        skip.addActionListener(e -> skipStage());
-        add(skip);
-        stepText.setBounds(24, 110, 352, 28);
+        // 14주차: 설명 글, [처음부터] [다음 게임 (테스트)] 버튼은 뺌 (skip은 화면에 안 붙이고 상태 표시용으로만 남음)
+        header("동의하기 게임", null, () -> { if (app != null) app.goBack(); });
+        stepText.setBounds(24, 70, 352, 28);
         add(stepText);
         content.setOpaque(false);
-        content.setBounds(20, 147, 360, 500);
+        content.setBounds(20, 107, 360, 540);
         add(content);
         clock = new Timer(100, e -> tick());
         reset();
@@ -106,6 +97,7 @@ public class AgreeScreen extends AppFrame.Screen {
     private void showStage() {
         content.removeAll();
         resolving = charging = flying = false;
+        shotSeconds = 0; // 새 판마다 골프 기록 지움
         skip.setText(stage < 3 ? "다음 게임 (테스트)" : "완료 (테스트)");
         skip.setEnabled(true);
         stepText.setText(stage == 1 ? "01 / 색깔에 속지 마세요" : stage == 2 ? "02 / 동의하기 슬롯" : "03 / 동의하기 골프");
@@ -138,8 +130,12 @@ public class AgreeScreen extends AppFrame.Screen {
         scroll.setBounds(0, 43, 360, 333);
         content.add(scroll);
         label("이용약관에 동의하시겠습니까?", 389, 15f);
-        button("동의함", RED, 0, 434, 174, () -> result(true));
-        button("동의하지 않음", GREEN, 186, 434, 174, () -> result(false));
+        // 14주차: 위치, 색을 매번 랜덤으로 (외워서 누르지 말고 글자를 읽어야 통과)
+        boolean agreeLeft = random.nextBoolean();
+        boolean agreeRed = random.nextBoolean();
+        Color agreeColor = agreeRed ? RED : GREEN, disagreeColor = agreeRed ? GREEN : RED;
+        button("동의함", agreeColor, agreeLeft ? 0 : 186, 434, 174, () -> result(true));
+        button("동의하지 않음", disagreeColor, agreeLeft ? 186 : 0, 434, 174, () -> result(false));
     }
 
     private boolean isAgree(int reel) { return positions[reel] < agreeCounts[reel]; }
@@ -258,13 +254,18 @@ public class AgreeScreen extends AppFrame.Screen {
         JLabel verdict = label(success ? "동의" : "비동의", 155, 48f);
         verdict.setForeground(success ? GREEN : RED);
         label(success ? (stage == 3 ? "모든 약관에 동의했어요!" : "다음 약관으로 넘어갑니다") : "처음부터 다시 도전해요", 222, 17f);
+        boolean golfShot = stage == 3 && shotSeconds > 0; // 14주차: 골프는 성공, 실패 상관없이 내가 누른 시간을 보여줌 (테스트 건너뛰기면 기록 없음)
+        if (golfShot) {
+            JLabel rec = label(String.format("내 기록 %.2f초", shotSeconds), 262, 20f);
+            rec.setForeground(success ? GREEN : RED);
+        }
         if (success && stage == 3) { // "동의"를 잠깐 보여주고 축하 화면으로
             skip.setEnabled(false);
-            transition = new Timer(1200, e -> finish());
+            transition = new Timer(golfShot ? 2000 : 1200, e -> finish()); // 기록 읽을 시간
             transition.setRepeats(false);
             transition.start();
         } else {
-            transition = new Timer(1200, e -> {
+            transition = new Timer(golfShot ? 2400 : 1200, e -> { // 골프 기록이 있으면 조금 더 오래 보여줌
                 stage = success ? stage + 1 : 1;
                 showStage();
             });
@@ -282,7 +283,11 @@ public class AgreeScreen extends AppFrame.Screen {
         JLabel title = label("동의에 성공했습니다!", 120, 26f);
         title.setForeground(GREEN);
         label("축하해요! 세 가지 약관을 전부 통과했어요", 182, 15f);
-        JLabel sub = label("이제 룸메와 같이 살 준비 끝", 210, 13f);
+        if (shotSeconds > 0) {
+            JLabel rec = label(String.format("골프 기록 %.2f초", shotSeconds), 240, 14f);
+            rec.setForeground(GREEN);
+        }
+        JLabel sub = label("이제 룸메와 같이 살 준비 끝", 208, 13f);
         sub.setForeground(UI.TEXT_SUB);
         button("완료", UI.LAVENDER, 70, 290, 220, () -> { if (app != null) app.goBack(); else reset(); }); // 게임 탭으로
         confetti = new Confetti();

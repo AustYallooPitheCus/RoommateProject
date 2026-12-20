@@ -2,7 +2,8 @@
 // 죽음의 피흘리기 할리갈리 판 (13주차). 게임 탭의 할리갈리 화면(HalliScreen) 안에 들어감
 //   위: 참가자 칸 (플레이어N, 친구면 닉네임, 피 5방울)
 //   가운데: 탁자. 나는 아래, 다른 사람은 왼쪽/위/오른쪽. 가운데 종
-//   아래: 알림 글, [카드 내기] [내는 척 (남은 수)]
+//   아래: 알림 글
+// 14주차: 버튼 없이 내 자리 카드를 마우스로 위로 밀면 카드 내기, 올렸다가 다시 내리면 내는 척. 탁자, 카드, 종을 전체적으로 키움
 // 종은 가운데 종을 누르거나 스페이스바. 펼쳐진 카드 중 같은 과일이 합쳐서 딱 5개면 종!
 // 모션: 손이 나와서 카드를 뒤집어 내려놓음 / 내는 척은 손만 움찔 / 종 치는 손 + 종 흔들림 / 피 -1 방울
 // 서버가 판정한 결과(/HG_...)를 받아서 그리기만 함. 상태는 바로 바꾸고 모션은 그 위에 덧그림 (종 치기는 빨라야 해서 기다리지 않음)
@@ -44,7 +45,7 @@ public class HalliView extends JPanel implements GameView {
     private static final long serialVersionUID = 1L;
     static final Color[] PLAYER = YutView.PLAYER;
     static final Color BLOOD = new Color(0xD8263A), TABLE = new Color(0xEEF6EF), TABLE_EDGE = new Color(0xCFE3D2);
-    static final int CARD_W = 62, CARD_H = 84;
+    static final int CARD_W = 74, CARD_H = 100; // 14주차: 62x84 -> 키움
     static final int FLIP_MS = 380, FAKE_MS = 560, RING_MS = 520, ROUND_MS = 480, HURT_MS = 900;
 
     private final AppFrame app;
@@ -90,25 +91,25 @@ public class HalliView extends JPanel implements GameView {
     private final Timer frame;
 
     // ===== 부품 =====
-    private final JButton flipBtn = UI.pill("카드 내기", UI.LAVENDER, Color.WHITE);
-    private final JButton fakeBtn = UI.soft("내는 척 (3)");
+    // 14주차 카드 밀기: 누른 곳 y (-1이면 안 끄는 중), 지금 끌린 만큼(위가 -), 이번에 기준선을 넘은 적 있는지
+    private int swPress = -1, swDy;
+    private boolean swReached;
     private final JButton closeBtn = UI.pill("확인", UI.LAVENDER, Color.WHITE);
     private final JButton watchBtn = UI.pill("더 구경하기", UI.LAVENDER, Color.WHITE), leaveBtn = UI.soft("나가기");
-    private static final int CX = 188, CY = 238; // 탁자 가운데 (종 자리)
+    private static final int CX = 188, CY = 292; // 탁자 가운데 (종 자리). 14주차: 탁자를 아래로 늘리면서 내려옴
+    private static final int TABLE_Y = 76, TABLE_H = 424; // 탁자 (14주차: 324 -> 424)
+    private static final int SEAT_DX = 112, SEAT_DY = 150; // 가운데에서 자리까지
+    private static final double BELL = 1.2; // 종 크기
+    private static final int SWIPE_UP = 46; // 카드를 이만큼 밀어 올려야 "냄"
 
     public HalliView(AppFrame app) {
         this.app = app;
         setOpaque(false);
         setLayout(null);
-        flipBtn.setFont(UI.font(Font.BOLD, 15f));
-        add(flipBtn);
-        add(fakeBtn);
         add(closeBtn);
         add(watchBtn);
         add(leaveBtn);
         closeBtn.setVisible(false);
-        flipBtn.addActionListener(e -> app.send("/HG_FLIP"));
-        fakeBtn.addActionListener(e -> app.send("/HG_FAKE"));
         closeBtn.addActionListener(e -> {
             Sound.stop("fanfare"); // 1등 안내를 닫고 나오면 빵빠레도 끝 (14주차)
             endText = null;
@@ -121,12 +122,57 @@ public class HalliView extends JPanel implements GameView {
             refresh();
         });
         leaveBtn.addActionListener(e -> app.send("/HG_LEAVE"));
-        addMouseListener(new MouseAdapter() {
+        MouseAdapter mouse = new MouseAdapter() {
             @Override
             public void mousePressed(MouseEvent e) { // 종은 누르는 순간 (빨라야 하니까 clicked 말고 pressed)
-                if (Math.hypot(e.getX() - CX, e.getY() - CY) <= 38) ring();
+                if (Math.hypot(e.getX() - CX, e.getY() - CY) <= 38 * BELL) {
+                    ring();
+                    return;
+                }
+                if (canSwipe() && onMySlot(e.getX(), e.getY())) { // 내 카드 자리를 잡음
+                    swPress = e.getY();
+                    swDy = 0;
+                    swReached = false;
+                    repaint();
+                }
             }
-        });
+
+            @Override
+            public void mouseDragged(MouseEvent e) {
+                if (swPress < 0) return;
+                int myY = seatOf(me)[1];
+                swDy = Math.max(-(myY - CY - 10), Math.min(0, e.getY() - swPress)); // 종 근처까지만
+                if (swDy <= -SWIPE_UP) swReached = true;
+                repaint();
+            }
+
+            @Override
+            public void mouseReleased(MouseEvent e) {
+                if (swPress < 0) return;
+                boolean up = swDy <= -SWIPE_UP, reached = swReached;
+                swPress = -1;
+                swDy = 0;
+                swReached = false;
+                repaint();
+                if (!canSwipe()) return;
+                if (up) app.send("/HG_FLIP"); // 밀어 올리고 놓음 = 카드 내기
+                else if (reached) { // 올렸다가 다시 내리고 놓음 = 내는 척
+                    if (myFakes > 0) app.send("/HG_FAKE");
+                    else app.toast("내는 척은 다 썼어요");
+                }
+            }
+
+            @Override
+            public void mouseMoved(MouseEvent e) {
+                boolean hand = canSwipe() && onMySlot(e.getX(), e.getY()) || Math.hypot(e.getX() - CX, e.getY() - CY) <= 38 * BELL;
+                setCursor(java.awt.Cursor.getPredefinedCursor(hand ? java.awt.Cursor.HAND_CURSOR : java.awt.Cursor.DEFAULT_CURSOR));
+            }
+        };
+        addMouseListener(mouse);
+        addMouseMotionListener(mouse);
+        new Timer(60, e -> { // 내 차례면 위 화살표가 깜빡이게
+            if (isShowing() && canSwipe()) repaint();
+        }).start();
         // 스페이스바 = 종 (이 화면이 보일 때만)
         getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), "halliRing");
         getActionMap().put("halliRing", new AbstractAction() {
@@ -224,8 +270,7 @@ public class HalliView extends JPanel implements GameView {
     @Override
     public void setBounds(int x, int y, int w, int h) {
         super.setBounds(x, y, w, h);
-        flipBtn.setBounds(12, 470, (w - 36) / 2, 46);
-        fakeBtn.setBounds(24 + (w - 36) / 2, 470, (w - 36) / 2, 46);
+
         closeBtn.setBounds((w - 160) / 2, h / 2 + 46, 160, 42);
         leaveBtn.setBounds(w / 2 - 128, 300, 120, 42);
         watchBtn.setBounds(w / 2 + 8, 300, 120, 42);
@@ -377,12 +422,7 @@ public class HalliView extends JPanel implements GameView {
     private void refresh() {
         boolean myTurn = alive() && current.equals(me) && !bellOpen;
         boolean noCards = cards.getOrDefault(me, 1) == 0;
-        flipBtn.setEnabled(myTurn && !noCards);
-        flipBtn.setText(noCards ? "카드 없음" : "카드 내기");
-        fakeBtn.setEnabled(myTurn && myFakes > 0);
-        fakeBtn.setText("내는 척 (" + myFakes + ")");
-        flipBtn.setVisible(started && endText == null && !out.contains(me));
-        fakeBtn.setVisible(flipBtn.isVisible());
+        if (!myTurn || noCards) swPress = -1; // 끄는 중에 차례가 넘어가면 취소
         closeBtn.setVisible(endText != null);
         boolean popup = outPopup && endText == null;
         watchBtn.setVisible(popup);
@@ -400,7 +440,7 @@ public class HalliView extends JPanel implements GameView {
         int[][] spots = { { 0, 1 }, { -1, 0 }, { 0, -1 }, { 1, 0 } }; // 아래, 왼쪽, 위, 오른쪽 (밖으로 향하는 방향)
         int[] pick = n == 2 ? new int[] { 0, 2 } : n == 3 ? new int[] { 0, 1, 3 } : new int[] { 0, 1, 2, 3 };
         int[] d = spots[pick[rel]];
-        int x = CX + d[0] * 112, y = CY + d[1] * 104;
+        int x = CX + d[0] * SEAT_DX, y = CY + d[1] * SEAT_DY;
         return new int[] { x, y, d[0], d[1] };
     }
 
@@ -420,10 +460,10 @@ public class HalliView extends JPanel implements GameView {
 
         // 탁자
         g2.setColor(TABLE);
-        g2.fill(new RoundRectangle2D.Float(10, 76, w - 20, 324, 30, 30));
+        g2.fill(new RoundRectangle2D.Float(10, TABLE_Y, w - 20, TABLE_H, 30, 30));
         g2.setColor(TABLE_EDGE);
         g2.setStroke(new BasicStroke(2f));
-        g2.draw(new RoundRectangle2D.Float(10, 76, w - 20, 324, 30, 30));
+        g2.draw(new RoundRectangle2D.Float(10, TABLE_Y, w - 20, TABLE_H, 30, 30));
 
         // 카드 자리, 카드
         for (String p : players) {
@@ -442,7 +482,7 @@ public class HalliView extends JPanel implements GameView {
             Anim flip = find("flip", p);
             if (flip != null) {
                 java.awt.Shape oc = g2.getClip();
-                g2.clip(new RoundRectangle2D.Float(10, 76, w - 20, 324, 30, 30));
+                g2.clip(new RoundRectangle2D.Float(10, TABLE_Y, w - 20, TABLE_H, 30, 30));
                 drawFlip(g2, p, s, flip);
                 g2.setClip(oc);
             }
@@ -465,24 +505,26 @@ public class HalliView extends JPanel implements GameView {
         drawRound(g2);
         drawBell(g2);
         java.awt.Shape oldClip = g2.getClip();
-        g2.clip(new RoundRectangle2D.Float(10, 76, w - 20, 324, 30, 30)); // 손은 탁자 안에서만 보이게
+        g2.clip(new RoundRectangle2D.Float(10, TABLE_Y, w - 20, TABLE_H, 30, 30)); // 손은 탁자 안에서만 보이게
         for (Anim a : new ArrayList<>(anims)) {
             if (a.kind.equals("fake")) drawFakeHand(g2, a);
             if (a.kind.equals("ring")) drawRingHand(g2, a);
         }
         g2.setClip(oldClip);
+        drawSwipe(g2); // 14주차: 내 카드 밀기
         for (Anim a : new ArrayList<>(anims)) if (a.kind.equals("hurt") || a.kind.equals("heal")) drawHurt(g2, a);
 
         // 알림 글
         g2.setColor(UI.TEXT);
         g2.setFont(UI.font(Font.PLAIN, 12.5f));
         int tw = g2.getFontMetrics().stringWidth(log);
-        g2.drawString(log, Math.max(14, (w - tw) / 2), 432);
+        g2.drawString(log, Math.max(14, (w - tw) / 2), TABLE_Y + TABLE_H + 24);
         if (alive()) {
             g2.setColor(UI.TEXT_SUB);
             g2.setFont(UI.font(Font.PLAIN, 10.5f));
-            String t = "종: 가운데 종을 누르거나 스페이스바";
-            g2.drawString(t, (w - g2.getFontMetrics().stringWidth(t)) / 2, 456);
+            String t = canSwipe() ? "내 카드를 위로 밀면 내기, 올렸다 내리면 내는 척 (" + myFakes + "번 남음)"
+                    : "종: 가운데 종을 누르거나 스페이스바";
+            g2.drawString(t, (w - g2.getFontMetrics().stringWidth(t)) / 2, TABLE_Y + TABLE_H + 46);
         }
 
         if (outPopup && endText == null) drawPopup(g2, w, h, "탈락했어요",
@@ -607,7 +649,7 @@ public class HalliView extends JPanel implements GameView {
         g2.setStroke(new BasicStroke(1.2f));
         g2.draw(new RoundRectangle2D.Double(-CARD_W / 2.0, -CARD_H / 2.0, CARD_W, CARD_H, 10, 10));
         double[][] pos = pips(card[1]);
-        for (double[] p : pos) drawFruit(g2, card[0], p[0] * CARD_W / 2 * 0.62, p[1] * CARD_H / 2 * 0.7, 10);
+        for (double[] p : pos) drawFruit(g2, card[0], p[0] * CARD_W / 2 * 0.62, p[1] * CARD_H / 2 * 0.7, 12);
         g2.setTransform(old);
         g2.setComposite(oc);
     }
@@ -860,7 +902,8 @@ public class HalliView extends JPanel implements GameView {
         double wob = 0;
         for (Anim a : anims) if (a.kind.equals("ring") && a.age() < 500) wob = Math.sin(a.age() / 30.0) * (1 - a.age() / 500.0) * 0.25;
         AffineTransform old = g2.getTransform();
-        g2.translate(CX, CY + 8);
+        g2.translate(CX, CY + 8 * BELL);
+        g2.scale(BELL, BELL);
         g2.rotate(wob);
         g2.setColor(new Color(0, 0, 0, 35));
         g2.fill(new Ellipse2D.Double(-34, 14, 68, 14));
@@ -903,5 +946,55 @@ public class HalliView extends JPanel implements GameView {
     @Override
     public Dimension getPreferredSize() {
         return new Dimension(376, 540);
+    }
+
+    // ===================== 카드 밀기 (14주차) =====================
+
+    // 지금 내 카드를 밀 수 있는지 (내 차례, 카드 있음, 종 판정 중 아님)
+    private boolean canSwipe() {
+        return started && endText == null && alive() && current.equals(me) && !bellOpen && cards.getOrDefault(me, 1) > 0;
+    }
+
+    // 내 자리(카드 칸 + 옆 카드 더미) 위인지
+    private boolean onMySlot(int x, int y) {
+        if (!players.contains(me)) return false;
+        int[] s = seatOf(me);
+        return x >= s[0] - CARD_W / 2 - 44 && x <= s[0] + CARD_W / 2 + 8 && y >= s[1] - CARD_H / 2 - 8 && y <= s[1] + CARD_H / 2 + 8;
+    }
+
+    // 끄는 중인 카드 (손에 들린 뒷면 카드가 마우스를 따라 올라감) + 내 차례면 위 화살표 안내
+    private void drawSwipe(Graphics2D g2) {
+        if (!players.contains(me) || !canSwipe()) return;
+        int[] s = seatOf(me);
+        if (swPress < 0) { // 안내: 내 카드 오른쪽에 위로 깜빡이는 화살표
+            double t = (System.currentTimeMillis() % 1200) / 1200.0;
+            int a = (int) (90 + 120 * Math.sin(Math.PI * t));
+            g2.setColor(new Color(139, 124, 246, a));
+            g2.setStroke(new BasicStroke(2.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            double ax = s[0] + CARD_W / 2.0 + 20, ay = s[1] + 8 - t * 10;
+            for (int k = 0; k < 2; k++) {
+                double yy = ay - k * 9;
+                g2.draw(new java.awt.geom.Line2D.Double(ax - 7, yy + 5, ax, yy - 2));
+                g2.draw(new java.awt.geom.Line2D.Double(ax + 7, yy + 5, ax, yy - 2));
+            }
+            return;
+        }
+        double cy = s[1] + swDy;
+        boolean up = swDy <= -SWIPE_UP;
+        if (up) { // 기준선을 넘으면 카드 둘레가 빛남
+            g2.setColor(new Color(139, 124, 246, 90));
+            g2.fill(new RoundRectangle2D.Double(s[0] - CARD_W / 2.0 - 6, cy - CARD_H / 2.0 - 6, CARD_W + 12, CARD_H + 12, 14, 14));
+        }
+        drawBack(g2, s[0], cy, 1);
+        String t = up ? "놓으면 내기" : swReached ? (myFakes > 0 ? "놓으면 내는 척!" : "내는 척은 다 썼어요") : null;
+        if (t != null) {
+            g2.setFont(UI.font(Font.BOLD, 12f));
+            int tw = g2.getFontMetrics().stringWidth(t);
+            float ty = (float) (cy - CARD_H / 2.0 - 12);
+            g2.setColor(new Color(255, 255, 255, 235));
+            g2.fill(new RoundRectangle2D.Float(s[0] - tw / 2f - 8, ty - 14, tw + 16, 20, 20, 20));
+            g2.setColor(up ? UI.LAVENDER : BLOOD);
+            g2.drawString(t, s[0] - tw / 2f, ty);
+        }
     }
 }

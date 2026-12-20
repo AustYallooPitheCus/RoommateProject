@@ -76,6 +76,134 @@ public class ChatScreens {
         }
     }
 
+    // ===== 14주차: 왼쪽으로 밀면 오른쪽 끝에 빨간 삭제 칸이 나오는 줄 (1:1 대화방용) =====
+    // front(원래 줄)를 마우스로 끌면 오른쪽 끝이 왼쪽으로 줄어들고, 비는 자리에 삭제 칸이 보임
+    // (통째로 밀면 왼쪽 프사가 목록 밖으로 잘려서, 카드 모양은 유지하고 폭만 줄임. 오른쪽에 붙은 시간 글자는 같이 당김)
+    // 절반 넘게 밀고 놓으면 열린 채로 멈추고, 덜 밀면 다시 닫힘. 끌지 않고 누르면 원래 하던 일(대화방 열기)
+    static class SwipeRow extends JPanel {
+        private static final long serialVersionUID = 1L;
+        static SwipeRow opened; // 한 번에 하나만 열려 있게
+        private final Row front;
+        private final int del; // 삭제 칸 한 변 (줄 카드 높이랑 같은 정사각형)
+        private int offset; // 0(닫힘) ~ -del(열림)
+        private int pressX, startOffset;
+        private boolean dragged;
+        private final int baseW;
+        private final java.util.Map<java.awt.Component, Integer> rightX = new java.util.HashMap<>(); // 오른쪽에 붙은 것들 원래 x
+
+        SwipeRow(Row front, Runnable click, Runnable delete) {
+            this.front = front;
+            setOpaque(false);
+            setLayout(null);
+            Dimension d = front.getPreferredSize();
+            setPreferredSize(d);
+            setMaximumSize(d);
+            setMinimumSize(d);
+            del = d.height - 6;
+            front.setBounds(0, 0, d.width, d.height);
+            add(front);
+            baseW = d.width;
+            for (java.awt.Component c : front.getComponents())
+                if (c.getX() > baseW / 2) rightX.put(c, c.getX());
+
+            JComponent bin = new JComponent() { // 삭제 칸. front 오른쪽 끝보다 오른쪽만 그려서 반투명한 줄 뒤로 안 비치게
+                private static final long serialVersionUID = 1L;
+
+                @Override
+                protected void paintComponent(Graphics g) {
+                    int reveal = -offset;
+                    if (reveal <= 0) return;
+                    Graphics2D g2 = (Graphics2D) g.create();
+                    Widgets.smooth(g2);
+                    g2.clipRect(getWidth() - reveal, 0, reveal, getHeight());
+                    g2.setColor(new Color(0xE5486C));
+                    g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 20, 20));
+                    // 휴지통 (뚜껑, 손잡이, 몸통, 세로줄 두 개)
+                    float cx = getWidth() / 2f, cy = getHeight() / 2f;
+                    g2.setColor(Color.WHITE);
+                    g2.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                    g2.draw(new java.awt.geom.Line2D.Float(cx - 10, cy - 8, cx + 10, cy - 8));
+                    java.awt.geom.Path2D h = new java.awt.geom.Path2D.Float();
+                    h.moveTo(cx - 4, cy - 8);
+                    h.lineTo(cx - 4, cy - 11);
+                    h.lineTo(cx + 4, cy - 11);
+                    h.lineTo(cx + 4, cy - 8);
+                    g2.draw(h);
+                    java.awt.geom.Path2D b = new java.awt.geom.Path2D.Float();
+                    b.moveTo(cx - 8, cy - 5);
+                    b.lineTo(cx - 6.5f, cy + 11);
+                    b.lineTo(cx + 6.5f, cy + 11);
+                    b.lineTo(cx + 8, cy - 5);
+                    g2.draw(b);
+                    g2.draw(new java.awt.geom.Line2D.Float(cx - 2.5f, cy - 1, cx - 2.5f, cy + 7));
+                    g2.draw(new java.awt.geom.Line2D.Float(cx + 2.5f, cy - 1, cx + 2.5f, cy + 7));
+                    g2.dispose();
+                }
+            };
+            bin.setBounds(d.width - del, 2, del, del - 2);
+            bin.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
+            bin.addMouseListener(new java.awt.event.MouseAdapter() {
+                @Override
+                public void mouseClicked(java.awt.event.MouseEvent e) {
+                    if (offset < 0) delete.run();
+                }
+            });
+            add(bin);
+
+            front.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
+            java.awt.event.MouseAdapter drag = new java.awt.event.MouseAdapter() {
+                @Override
+                public void mousePressed(java.awt.event.MouseEvent e) {
+                    pressX = e.getXOnScreen();
+                    startOffset = offset;
+                    dragged = false;
+                }
+
+                @Override
+                public void mouseDragged(java.awt.event.MouseEvent e) {
+                    int dx = e.getXOnScreen() - pressX;
+                    if (Math.abs(dx) > 4) dragged = true;
+                    if (dragged) setOffset(Math.max(-del, Math.min(0, startOffset + dx)));
+                }
+
+                @Override
+                public void mouseReleased(java.awt.event.MouseEvent e) {
+                    if (dragged) {
+                        if (offset < -del / 2) open();
+                        else close();
+                    } else if (offset < 0) {
+                        close(); // 열린 상태에서 줄을 누르면 닫기만
+                    } else {
+                        if (opened != null) opened.close();
+                        click.run();
+                    }
+                }
+            };
+            front.addMouseListener(drag);
+            front.addMouseMotionListener(drag);
+        }
+
+        private void setOffset(int x) {
+            offset = x;
+            int shrink = -x + (-x) * 8 / del; // 다 열리면 삭제 칸이랑 8px 띄움
+            front.setSize(baseW - shrink, front.getHeight());
+            for (java.util.Map.Entry<java.awt.Component, Integer> e : rightX.entrySet())
+                e.getKey().setLocation(e.getValue() - shrink, e.getKey().getY());
+            repaint();
+        }
+
+        void open() {
+            if (opened != null && opened != this) opened.close();
+            opened = this;
+            setOffset(-del);
+        }
+
+        void close() {
+            if (opened == this) opened = null;
+            setOffset(0);
+        }
+    }
+
     // 목록, 알림에 보여줄 한 줄 (사진이면 "사진" 등)
     static String preview(String kind, String content) {
         switch (kind) {
@@ -393,6 +521,7 @@ public class ChatScreens {
         // 내 닉네임이 로그인마다 달라서 대화창을 새로 만듦
         protected void newChat() {
             chat = new ChatView(app.myNick == null ? "" : app.myNick, 210);
+            chat.onNameClick = nick -> app.detail.open(nick); // 14주차: 말풍선 위 닉네임 누르면 그 사람 프로필
             holder.removeAll();
             holder.add(chat, java.awt.BorderLayout.SOUTH); // 메시지가 적을 때는 아래쪽부터 (메신저처럼)
             holder.revalidate();
@@ -580,7 +709,7 @@ public class ChatScreens {
             list.done();
         }
 
-        private Row dmRow(String nick, int avatar, long time, String text) {
+        private JComponent dmRow(String nick, int avatar, long time, String text) {
             Row r = new Row(70);
             Avatar a = new Avatar(avatar, 46);
             a.setLocation(12, 12);
@@ -596,8 +725,16 @@ public class ChatScreens {
             w.setHorizontalAlignment(JLabel.RIGHT);
             w.setBounds(W - 60 - 90, 14, 76, 18);
             r.add(w);
-            Widgets.onClick(r, () -> app.dm.open(nick, avatar));
-            return r;
+            // 14주차: 왼쪽으로 밀면 삭제 칸
+            SwipeRow[] self = new SwipeRow[1];
+            self[0] = new SwipeRow(r, () -> app.dm.open(nick, avatar), () -> {
+                Object[] opts = { "삭제", "취소" };
+                int c = JOptionPane.showOptionDialog(app, "'" + nick + "'님과의 채팅방을 삭제할까요?\n대화 내용이 내 쪽에서만 사라져요",
+                        "채팅방 삭제", JOptionPane.YES_NO_OPTION, JOptionPane.PLAIN_MESSAGE, null, opts, opts[1]);
+                if (c == 0) app.send("/DM_DELETE " + nick);
+                else self[0].close(); // 취소하면 다시 닫힘
+            });
+            return self[0];
         }
 
         // 단체방 줄도 1:1 줄이랑 같은 모양 (프로필 자리에 여러 사람 그림)
@@ -657,6 +794,54 @@ public class ChatScreens {
             avatar.setLocation(54, 21);
             add(avatar);
             setComponentZOrder(avatar, 0);
+            // 14주차: 위쪽 프사나 이름을 누르면 상대 프로필로
+            Widgets.onClick(avatar, this::openProfile);
+            Widgets.onClick(title, this::openProfile);
+            // 14주차: 닉네임 오른쪽 친구 버튼 (친구 아니면 + 친구추가, 친구면 친구)
+            friendBtn.setFont(UI.font(Font.BOLD, 11.5f));
+            friendBtn.setMargin(new Insets(0, 0, 0, 0));
+            friendBtn.setFocusPainted(false);
+            friendBtn.putClientProperty("JButton.buttonType", "roundRect");
+            friendBtn.setVisible(false);
+            friendBtn.addActionListener(e -> friendAction());
+            add(friendBtn);
+            setComponentZOrder(friendBtn, 0);
+        }
+
+        private final JButton friendBtn = new JButton();
+        private int friendState = -1; // Member.NONE / SENT / RECEIVED / FRIEND, 모르면 -1
+
+        // 서버가 /USER_INFO로 알려준 친구 상태를 버튼에 반영
+        public void setFriend(int state) {
+            friendState = state;
+            String[] texts = { "+ 친구추가", "요청 보냄", "+ 수락하기", "친구" };
+            boolean action = state == Member.NONE || state == Member.RECEIVED; // 누르면 뭔가 하는 버튼은 보라색
+            friendBtn.setText(texts[Math.max(0, Math.min(3, state))]);
+            friendBtn.setBackground(action ? UI.LAVENDER : (state == Member.FRIEND ? UI.LAVENDER_SOFT : new Color(0xEEECF3)));
+            friendBtn.setForeground(action ? Color.WHITE : (state == Member.FRIEND ? UI.LAVENDER : UI.TEXT_SUB));
+            friendBtn.setBorderPainted(false);
+            friendBtn.setCursor(java.awt.Cursor.getPredefinedCursor(action ? java.awt.Cursor.HAND_CURSOR : java.awt.Cursor.DEFAULT_CURSOR));
+            int tw = title.getFontMetrics(title.getFont()).stringWidth(title.getText());
+            int bw = friendBtn.getFontMetrics(friendBtn.getFont()).stringWidth(friendBtn.getText()) + 22;
+            friendBtn.setBounds(title.getX() + tw + 8, 22, bw, 24);
+            friendBtn.setVisible(true);
+            repaint();
+        }
+
+        private void friendAction() {
+            if (partner == null) return;
+            if (friendState == Member.NONE) app.send("/FRIEND_REQ " + partner);
+            else if (friendState == Member.RECEIVED) app.send("/FRIEND_ACCEPT " + partner);
+            // 요청 보냄, 친구는 표시만 (끊기, 취소는 프로필 화면에서)
+        }
+
+        // 친구 상태가 바뀌었으면 다시 물어봄 (/FRIEND_OK, /FRIEND_NOTICE)
+        public void reload(String nick) {
+            if (nick.equals(partner) && "dm".equals(app.current())) app.send("/USER " + nick);
+        }
+
+        private void openProfile() {
+            if (partner != null) app.detail.open(partner);
         }
 
         public String partner() {
@@ -667,7 +852,12 @@ public class ChatScreens {
             partner = nick;
             avatar.setIndex(av);
             title.setText(nick);
+            int tw = title.getFontMetrics(title.getFont()).stringWidth(nick);
+            title.setSize(tw + 2, title.getHeight()); // 글자만큼만 눌리게 (오른쪽은 친구 버튼 자리)
             sub.setText("1:1 대화");
+            friendBtn.setVisible(false);
+            friendState = -1;
+            app.send("/USER " + nick); // 친구 상태 받아서 버튼 표시
             newChat();
             loading = true;
             chat.addNotice("대화 불러오는 중...");
