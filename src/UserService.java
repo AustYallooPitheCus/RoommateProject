@@ -17,23 +17,19 @@ public class UserService extends Thread {
 
     private final ServerContext ctx;
     private final Socket client_socket;
-    private DataInputStream dis;
-    private DataOutputStream dos;
+    private final DataInputStream dis;
+    private final DataOutputStream dos;
 
     private String UserName = "";            // 닉네임. 다른 사람에게 보이는 건 이것뿐
     private String Gender = "";              // "M" 또는 "F". 로그인한 계정의 주민번호로 정해지고 바꿀 수 없음
     private volatile boolean joined = false; // 닉네임, 프로필 설정까지 끝나서 앱에 들어왔는지
     private AccountDB.Account account = null; // 로그인한 계정 (null이면 아직 로그인 전)
 
-    public UserService(Socket client_socket, ServerContext ctx) {
+    public UserService(Socket client_socket, ServerContext ctx) throws IOException {
         this.client_socket = client_socket;
         this.ctx = ctx;
-        try {
-            dis = new DataInputStream(client_socket.getInputStream());
-            dos = new DataOutputStream(client_socket.getOutputStream());
-        } catch (IOException e) {
-            ctx.log("userService error");
-        }
+        dis = new DataInputStream(client_socket.getInputStream());
+        dos = new DataOutputStream(client_socket.getOutputStream());
     }
 
     // ===== 핸들러들이 읽는 정보 (바꾸는 건 아래 두 메소드로만) =====

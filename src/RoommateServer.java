@@ -90,13 +90,24 @@ public class RoommateServer extends JFrame {
     }
 
     private void startServer(String port) {
+        int portNumber;
         try {
-            socket = new ServerSocket(Integer.parseInt(port));
-        } catch (IllegalArgumentException | IOException e1) {
-            // 11주차 수정: 원래는 NumberFormatException만 잡아서 포트 70000 같은 범위 밖 숫자는 못 잡았음
-            // ServerSocket은 범위 밖 포트에 IllegalArgumentException(언체크)을 던지고,
-            // NumberFormatException도 IllegalArgumentException의 자식이라 이거 하나로 둘 다 잡힘
-            AppendText("서버 시작 실패: " + e1.getMessage());
+            portNumber = Integer.parseInt(port);
+        } catch (NumberFormatException e) {
+            AppendText("서버 시작 실패: 포트에 숫자를 입력하세요.");
+            return;
+        }
+        if (portNumber < 1 || portNumber > 65535) {
+            AppendText("서버 시작 실패: 포트는 1~65535 사이여야 합니다.");
+            return;
+        }
+        try {
+            socket = new ServerSocket(portNumber);
+        } catch (java.net.BindException e) {
+            AppendText("서버 시작 실패: 포트 " + portNumber + "에 바인딩할 수 없습니다. 사용 중인지 확인하세요.");
+            return;
+        } catch (IOException e) {
+            AppendText("서버 시작 실패: " + e.getMessage());
             return;
         }
         txtPortNumber.setText(port);
@@ -119,7 +130,16 @@ public class RoommateServer extends JFrame {
                     // 원래는 생성자 안에서 첫 메시지(/login)를 readUTF()로 기다렸는데,
                     // 그러면 그 클라이언트가 아무것도 안 보내는 동안 accept()도 같이 멈춤.
                     // 그래서 첫 메시지 읽는 건 run() 안으로 옮김
-                    new UserService(client_socket, ctx).start();
+                    try {
+                        new UserService(client_socket, ctx).start();
+                    } catch (IOException e) {
+                        AppendText("접속 초기화 실패: " + e.getMessage());
+                        try {
+                            client_socket.close();
+                        } catch (IOException closeError) {
+                            AppendText("클라이언트 소켓 닫기 실패: " + closeError.getMessage());
+                        }
+                    }
                 } catch (IOException e) {
                     AppendText("!!!! accept 에러 발생... !!!!");
                     break;
